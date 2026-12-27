@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "spacepet-gestao",
+  "main": "./src/worker/index.ts",
+  "compatibility_date": "2026-12-17",
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "spacepet-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "triggers": {
+    "crons": ["0 11 * * *"]
+  },
+  "vars": {
+    "APP_NAME": "SpacePet Banho & Tosa",
+    "BASE_CITY": "Sorocaba - SP",
+    "DEFAULT_FUEL_PRICE_BRL": "6.19",
+    "DEFAULT_VEHICLE_KM_PER_LITER": "10.5"
+  }
+}
