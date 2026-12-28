@@ -1,13 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Copy,
+  ExternalLink,
   MessageCircle,
+  Radio,
+  Send,
   Sparkles,
   Trash2,
   Truck,
 } from 'lucide-react';
 import { ModalDialog } from './ModalDialog';
+import { PetAvatar } from './PetAvatar';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { apiRequest, dispatchWhatsapp } from '../lib/api';
 import {
@@ -15,6 +20,7 @@ import {
   STATUS_META,
   formatBrl,
   type Appointment,
+  type AppointmentMessage,
   type AppointmentStatus,
   type PerfumeLevel,
 } from '../../shared/types';
@@ -54,8 +60,29 @@ export function MissionDetailDialog() {
   const [waMessage, setWaMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // Team Waiting Room live chat state
+  const [chatMessages, setChatMessages] = useState<AppointmentMessage[]>([]);
+  const [chatText, setChatText] = useState('');
+  const [sendingChat, setSendingChat] = useState(false);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const loadChat = useCallback(async (appointmentId: string) => {
+    try {
+      const { data: res } = await apiRequest<{ messages: AppointmentMessage[] }>(
+        'GET',
+        `/api/appointments/${appointmentId}/messages`
+      );
+      if (Array.isArray(res?.messages)) setChatMessages(res.messages);
+    } catch {
+      // Ignore transient polling failures
+    }
+  }, []);
+
   useEffect(() => {
-    if (!appt) return;
+    if (!appt) {
+      setChatMessages([]);
+      return;
+    }
     setCoatCondition(appt.coatCondition || 'otima');
     setPetMood(appt.petMood || 'feliz');
     setReportNotes(appt.reportCardNotes || '');
@@ -66,7 +93,14 @@ export function MissionDetailDialog() {
           ? 'taxidog_saindo'
           : 'confirmacao';
     setWaKind(initialKind);
-  }, [appt]);
+    void loadChat(appt.id);
+    const id = window.setInterval(() => void loadChat(appt.id), 8000);
+    return () => window.clearInterval(id);
+  }, [appt, loadChat]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatMessages.length]);
 
   useEffect(() => {
     if (!appt) return;
@@ -76,10 +110,14 @@ export function MissionDetailDialog() {
       petMood,
       reportCardNotes: reportNotes,
     };
+    const trackingUrl = appt.trackingToken
+      ? `${window.location.origin}/espera/${appt.trackingToken}`
+      : undefined;
     setWaMessage(
       buildAppointmentWhatsappMessage(waKind, enriched, {
         pixKey: data?.settings.pixKey,
         etaMinutes: 14,
+        trackingUrl,
       })
     );
   }, [appt, waKind, coatCondition, petMood, reportNotes, data?.settings.pixKey]);
@@ -171,6 +209,43 @@ export function MissionDetailDialog() {
     }
   };
 
+  const handleSendChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = chatText.trim();
+    if (!clean) return;
+    setSendingChat(true);
+    try {
+      const { data: res } = await apiRequest<{ message: AppointmentMessage }>(
+        'POST',
+        `/api/appointments/${appt.id}/messages`,
+        {
+          messageText: clean,
+          senderName: `${appt.groomerName || 'Valéria'} · SpacePet`,
+        }
+      );
+      if (res?.message) setChatMessages((prev) => [...prev, res.message]);
+      setChatText('');
+    } catch (err) {
+      notifyToast((err as Error).message);
+    } finally {
+      setSendingChat(false);
+    }
+  };
+
+  const trackingUrl = appt.trackingToken
+    ? `${window.location.origin}/espera/${appt.trackingToken}`
+    : '';
+
+  const handleCopyWaitingLink = async () => {
+    if (!trackingUrl) return;
+    try {
+      await navigator.clipboard.writeText(trackingUrl);
+      notifyToast('Link da Sala de Espera copiado!');
+    } catch {
+      notifyToast(`Link: ${trackingUrl}`);
+    }
+  };
+
   return (
     <ModalDialog
       open={Boolean(activeAppointmentId)}
@@ -223,6 +298,28 @@ export function MissionDetailDialog() {
         </div>
       }
     >
+      {/* Pet Identity Header Strip */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <PetAvatar
+          name={appt.petName || 'Pet'}
+          photoUrl={appt.petPhotoUrl}
+          avatarColor={appt.petAvatarColor}
+          avatarConfig={appt.petAvatarConfig}
+          size={52}
+        />
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <strong style={{ fontSize: '1.05rem', display: 'block' }}>
+            {appt.petName}{' '}
+            <span style={{ fontWeight: 500, fontSize: '0.84rem', color: 'var(--ink-muted)' }}>
+              ({appt.petBreed})
+            </span>
+          </strong>
+          <span style={{ fontSize: '0.82rem', color: 'var(--ink-secondary)' }}>
+            Tutor: {appt.tutorName} · {appt.tutorNeighborhood} · {appt.scheduledTime}–{appt.estimatedEndTime}
+          </span>
+        </div>
+      </div>
+
       {/* Celebratory banner when pet is Ready or Delivered */}
       {appt.status === 'pronto' || appt.status === 'entregue' ? (
         <div
@@ -272,6 +369,51 @@ export function MissionDetailDialog() {
                 : ''}
             </strong>
             {appt.careNotes ? <div style={{ fontWeight: 500 }}>{appt.careNotes}</div> : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Live Waiting Room Link Card */}
+      {trackingUrl ? (
+        <div
+          style={{
+            background: 'var(--brand-primary-soft)',
+            border: '1px solid var(--border-strong)',
+            borderRadius: 'var(--radius-lg)',
+            padding: 14,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Radio size={16} color="var(--brand-primary)" />
+            <strong style={{ fontSize: '0.9rem' }}>Sala de Espera em Tempo Real</strong>
+          </div>
+          <code
+            style={{
+              fontSize: '0.76rem',
+              background: 'var(--bg-surface)',
+              padding: '6px 10px',
+              borderRadius: 'var(--radius-sm)',
+              border: '1px solid var(--border-subtle)',
+              wordBreak: 'break-all',
+            }}
+          >
+            {trackingUrl}
+          </code>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn--soft btn--sm" onClick={() => void handleCopyWaitingLink()}>
+              <Copy size={14} /> Copiar Link
+            </button>
+            <a
+              href={trackingUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn--secondary btn--sm"
+            >
+              <ExternalLink size={14} /> Abrir Sala
+            </a>
           </div>
         </div>
       ) : null}
@@ -394,6 +536,69 @@ export function MissionDetailDialog() {
             />
           </label>
         </div>
+      </div>
+
+      {/* Team Waiting Room Chat */}
+      <div
+        style={{
+          background: 'var(--bg-subtle)',
+          borderRadius: 'var(--radius-lg)',
+          padding: 14,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 10,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <strong style={{ fontSize: '0.92rem' }}>Chat da Sala de Espera com o Tutor</strong>
+          <span className="badge badge--neutral">{chatMessages.length} msg(s)</span>
+        </div>
+
+        <div className="chat-thread" style={{ maxHeight: 200, background: 'var(--bg-surface)' }}>
+          {chatMessages.length === 0 ? (
+            <p style={{ fontSize: '0.82rem', color: 'var(--ink-muted)', textAlign: 'center', margin: '10px 0' }}>
+              Nenhum recado ainda. Respostas enviadas aqui aparecem na Sala de Espera do tutor.
+            </p>
+          ) : (
+            chatMessages.map((m) => (
+              <div
+                key={m.id}
+                className={`chat-bubble ${
+                  m.senderRole === 'equipe' ? 'chat-bubble--tutor' : 'chat-bubble--shop'
+                }`}
+              >
+                <span className="chat-bubble__meta">
+                  {m.senderName} ·{' '}
+                  {new Date(m.createdAt).toLocaleTimeString('pt-BR', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+                <span>{m.messageText}</span>
+              </div>
+            ))
+          )}
+          <div ref={chatEndRef} />
+        </div>
+
+        <form onSubmit={handleSendChat} className="input-row">
+          <input
+            type="text"
+            className="input"
+            placeholder="Responder ao tutor na Sala de Espera..."
+            value={chatText}
+            onChange={(e) => setChatText(e.target.value)}
+            maxLength={400}
+          />
+          <button
+            type="submit"
+            className="btn btn--primary"
+            disabled={sendingChat || !chatText.trim()}
+            aria-label="Enviar recado para a Sala de Espera"
+          >
+            <Send size={16} />
+          </button>
+        </form>
       </div>
 
       {/* Hybrid WhatsApp Center */}

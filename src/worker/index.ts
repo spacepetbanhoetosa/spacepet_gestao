@@ -10,10 +10,13 @@ import {
   resolveSorocabaCoords,
   type ParsedImportRow,
 } from '../shared/bulkImport';
+import { defaultAvatarFromPet, sanitizeAvatarConfig } from '../shared/avatar';
 import type {
   Appointment,
+  AppointmentMessage,
   AppointmentServiceLine,
   AppointmentStatus,
+  ArcadeHighscore,
   FinancialEntry,
   PackagePlan,
   Pet,
@@ -22,6 +25,26 @@ import type {
   Subscription,
   Tutor,
 } from '../shared/types';
+
+function sanitizePhotoUrl(input: unknown): string | null | undefined {
+  if (input === undefined) return undefined;
+  if (input === null) return null;
+  if (typeof input !== 'string') return null;
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 250_000) return undefined;
+  if (/^data:image\/(webp|jpeg|jpg|png|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^https?:\/\/\S+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+function generateTrackingToken(): string {
+  return `sp-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+}
 
 type WorkerBindings = Env & {
   CF_ACCESS_TEAM_DOMAIN?: string;
@@ -260,6 +283,14 @@ function mapPet(r: Record<string, unknown>): Pet {
     soloRideRequired: Boolean(r.solo_ride_required),
     avatarColor: String(r.avatar_color || '#125B8C'),
     photoUrl: r.photo_url ? String(r.photo_url) : null,
+    avatarConfig: sanitizeAvatarConfig(
+      safeJsonParse(r.avatar_config_json, null),
+      defaultAvatarFromPet({
+        species: String(r.species || 'cao'),
+        breed: String(r.breed || ''),
+        accessoryPref: String(r.accessory_pref || 'laco'),
+      })
+    ),
     lastBathDate: r.last_bath_date ? String(r.last_bath_date) : null,
     createdAt: String(r.created_at),
   };
@@ -273,12 +304,13 @@ function mapAppointment(r: Record<string, unknown>): Appointment {
     petId: String(r.pet_id),
     tutorId: String(r.tutor_id),
     subscriptionId: r.subscription_id ? String(r.subscription_id) : null,
+    trackingToken: r.tracking_token ? String(r.tracking_token) : undefined,
     scheduledDate: String(r.scheduled_date),
     scheduledTime: String(r.scheduled_time),
     estimatedEndTime: String(r.estimated_end_time),
     durationMinutes: Number(r.duration_minutes || 60),
     status: (r.status as AppointmentStatus) || 'agendado',
-    groomerName: String(r.groomer_name || 'Bia'),
+    groomerName: String(r.groomer_name || 'Valéria'),
     perfumeLevel: Number(r.perfume_level ?? 2) as Appointment['perfumeLevel'],
     accessoryApplied: (r.accessory_applied as Appointment['accessoryApplied']) || 'laco',
     taxiMode: (r.taxi_mode as Appointment['taxiMode']) || 'nenhum',
@@ -305,6 +337,16 @@ function mapAppointment(r: Record<string, unknown>): Appointment {
     petHealthAlerts: safeJsonParse<string[]>(r.pet_health_alerts_json, []),
     petSoloRideRequired: Boolean(r.pet_solo_ride_required),
     petAvatarColor: r.pet_avatar_color ? String(r.pet_avatar_color) : undefined,
+    petPhotoUrl: r.pet_photo_url ? String(r.pet_photo_url) : null,
+    petAvatarConfig: sanitizeAvatarConfig(
+      safeJsonParse(r.pet_avatar_config_json, null),
+      defaultAvatarFromPet({
+        species: String(r.pet_species || 'cao'),
+        breed: String(r.pet_breed || ''),
+        accessoryPref: String(r.accessory_applied || 'laco'),
+      })
+    ),
+    unreadTutorMessages: Number(r.unread_tutor_messages || 0),
     tutorName: r.tutor_name ? String(r.tutor_name) : undefined,
     tutorPhone: r.tutor_phone ? String(r.tutor_phone) : undefined,
     tutorNeighborhood: r.tutor_neighborhood ? String(r.tutor_neighborhood) : undefined,
@@ -374,6 +416,9 @@ const APPOINTMENTS_JOIN_SQL = `
     p.health_alerts_json AS pet_health_alerts_json,
     p.solo_ride_required AS pet_solo_ride_required,
     p.avatar_color AS pet_avatar_color,
+    p.photo_url AS pet_photo_url,
+    p.avatar_config_json AS pet_avatar_config_json,
+    (SELECT COUNT(*) FROM appointment_messages m WHERE m.appointment_id = a.id AND m.sender_role = 'tutor') AS unread_tutor_messages,
     t.name AS tutor_name,
     t.phone AS tutor_phone,
     t.neighborhood AS tutor_neighborhood,
@@ -591,6 +636,7 @@ app.post('/api/public/intake', async (c) => {
       healthAlerts?: string[] | string;
       specialCare?: string;
       soloRideRequired?: boolean;
+      photoUrl?: string | null;
     }>;
   }>();
 
@@ -701,14 +747,21 @@ app.post('/api/public/intake', async (c) => {
             .filter(Boolean)
         : [];
 
+    const safePhoto = sanitizePhotoUrl(p.photoUrl) ?? null;
+    const defaultAvatar = defaultAvatarFromPet({
+      species: p.species || 'cao',
+      breed: p.breed?.trim() || 'SRD',
+      accessoryPref: p.accessoryPref || 'laco',
+    });
+
     batch.push(
       c.env.DB.prepare(
         `INSERT INTO pets (
           id, tutor_id, name, species, breed, size, coat_type, weight_kg, birth_date,
           temperament, perfume_level, accessory_pref, special_care, health_alerts_json,
           blade_notes, favorite_groomer, ideal_frequency_days, solo_ride_required,
-          avatar_color, photo_url, last_bath_date, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, '', ?, 14, ?, ?, NULL, NULL, ?)`
+          avatar_color, photo_url, avatar_config_json, last_bath_date, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, '', ?, 14, ?, ?, ?, ?, NULL, ?)`
       ).bind(
         `pet-${crypto.randomUUID().slice(0, 8)}`,
         tutorId,
@@ -726,6 +779,8 @@ app.post('/api/public/intake', async (c) => {
         defaultGroomer,
         p.soloRideRequired ? 1 : 0,
         palette[i % palette.length],
+        safePhoto,
+        JSON.stringify(defaultAvatar),
         now
       )
     );
@@ -751,6 +806,383 @@ app.post('/api/public/intake', async (c) => {
     },
     201
   );
+});
+
+// Public Waiting Room Lookup (strictly matches phone + optional pet name, returns tracking token only)
+app.post('/api/public/waiting/lookup', async (c) => {
+  const body = await c.req.json<{ phone?: string; petName?: string }>().catch(() => ({
+    phone: '',
+    petName: '',
+  }));
+  const digits = normalizePhoneDigits(body.phone || '');
+  if (digits.length < 8) {
+    return c.json({ error: 'Informe seu WhatsApp com DDD para localizar seu pet.' }, 400);
+  }
+  const tail = digits.slice(-8);
+  const petFilter = (body.petName || '').trim().toLowerCase();
+
+  const candidates = await c.env.DB.prepare(
+    `SELECT a.tracking_token, a.scheduled_date, a.scheduled_time, a.status, p.name AS pet_name, t.phone AS tutor_phone
+     FROM appointments a
+     LEFT JOIN pets p ON p.id = a.pet_id
+     LEFT JOIN tutors t ON t.id = a.tutor_id
+     WHERE a.status != 'cancelado'
+     ORDER BY
+       CASE WHEN a.status IN ('embarque','checkin','banho','secagem','pronto') THEN 0 ELSE 1 END,
+       a.scheduled_date DESC, a.scheduled_time ASC
+     LIMIT 120`
+  ).all<{
+    tracking_token: string | null;
+    scheduled_date: string;
+    scheduled_time: string;
+    status: string;
+    pet_name: string | null;
+    tutor_phone: string | null;
+  }>();
+
+  const match = (candidates.results || []).find((row) => {
+    const rTail = normalizePhoneDigits(row.tutor_phone || '').slice(-8);
+    if (!rTail || rTail !== tail) return false;
+    if (petFilter && !(row.pet_name || '').toLowerCase().includes(petFilter)) return false;
+    return Boolean(row.tracking_token);
+  });
+
+  if (!match?.tracking_token) {
+    return c.json(
+      {
+        found: false,
+        error: 'Nenhum atendimento ativo encontrado para esse WhatsApp. Confira o número ou brinque no jogo SpacePet Odyssey!',
+      },
+      404
+    );
+  }
+
+  return c.json({
+    found: true,
+    trackingToken: match.tracking_token,
+    petName: match.pet_name || 'Seu pet',
+  });
+});
+
+// Public Real-Time Waiting Room Payload (NEVER exposes tutor phone, address, or other clients!)
+app.get('/api/public/waiting/:token', async (c) => {
+  const token = (c.req.param('token') || '').trim();
+  if (!token || token.length < 4) {
+    return c.json({ error: 'Código de acompanhamento inválido.' }, 400);
+  }
+
+  const [settingsRow, row] = await Promise.all([
+    c.env.DB.prepare('SELECT * FROM shop_settings WHERE id = ?').bind('default').first(),
+    c.env.DB.prepare(
+      `SELECT
+        a.id, a.tracking_token, a.scheduled_date, a.scheduled_time, a.estimated_end_time,
+        a.duration_minutes, a.status, a.groomer_name, a.perfume_level, a.accessory_applied,
+        a.taxi_mode, a.services_json, a.total_cents, a.payment_status, a.care_notes,
+        a.report_card_notes, a.coat_condition, a.pet_mood, a.checked_in_at, a.ready_at, a.completed_at,
+        p.id AS pet_id, p.name AS pet_name, p.species AS pet_species, p.breed AS pet_breed,
+        p.size AS pet_size, p.photo_url AS pet_photo_url, p.avatar_color AS pet_avatar_color,
+        p.avatar_config_json AS pet_avatar_config_json,
+        t.name AS tutor_name
+       FROM appointments a
+       LEFT JOIN pets p ON p.id = a.pet_id
+       LEFT JOIN tutors t ON t.id = a.tutor_id
+       WHERE a.tracking_token = ?
+       LIMIT 1`
+    )
+      .bind(token)
+      .first<Record<string, unknown>>(),
+  ]);
+
+  if (!row) {
+    return c.json({ error: 'Atendimento não encontrado para este link.' }, 404);
+  }
+
+  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN);
+  const msgsRes = await c.env.DB.prepare(
+    `SELECT id, appointment_id, sender_role, sender_name, message_text, created_at
+     FROM appointment_messages
+     WHERE appointment_id = ?
+     ORDER BY created_at ASC
+     LIMIT 80`
+  )
+    .bind(String(row.id))
+    .all<Record<string, unknown>>();
+
+  const messages: AppointmentMessage[] = (msgsRes.results || []).map((m) => ({
+    id: String(m.id),
+    appointmentId: String(m.appointment_id),
+    senderRole: (m.sender_role as 'tutor' | 'equipe') || 'equipe',
+    senderName: String(m.sender_name || 'SpacePet'),
+    messageText: String(m.message_text || ''),
+    createdAt: String(m.created_at),
+  }));
+
+  const services = safeJsonParse<AppointmentServiceLine[]>(row.services_json, []).map((s) => ({
+    name: s.name,
+    durationMinutes: s.durationMinutes,
+  }));
+
+  const paymentStatus = String(row.payment_status || 'pendente');
+  const avatarConfig = sanitizeAvatarConfig(
+    safeJsonParse(row.pet_avatar_config_json, null),
+    defaultAvatarFromPet({
+      species: String(row.pet_species || 'cao'),
+      breed: String(row.pet_breed || ''),
+      accessoryPref: String(row.accessory_applied || 'laco'),
+    })
+  );
+
+  return c.json({
+    shop: {
+      shopName: settings.shopName,
+      ceoName: settings.ceoName,
+      whatsappBusinessPhone: settings.whatsappBusinessPhone,
+      baseAddress: settings.baseAddress,
+      pixKey: paymentStatus === 'pendente' ? settings.pixKey : null,
+    },
+    appointment: {
+      trackingToken: String(row.tracking_token),
+      scheduledDate: String(row.scheduled_date),
+      scheduledTime: String(row.scheduled_time),
+      estimatedEndTime: String(row.estimated_end_time),
+      durationMinutes: Number(row.duration_minutes || 60),
+      status: String(row.status) as AppointmentStatus,
+      groomerName: String(row.groomer_name || 'Valéria'),
+      perfumeLevel: Number(row.perfume_level ?? 2),
+      accessoryApplied: String(row.accessory_applied || 'laco'),
+      taxiMode: String(row.taxi_mode || 'nenhum'),
+      services,
+      totalCents: paymentStatus === 'pendente' ? Number(row.total_cents || 0) : 0,
+      paymentStatus,
+      careNotes: String(row.care_notes || ''),
+      reportCardNotes: String(row.report_card_notes || ''),
+      coatCondition: String(row.coat_condition || 'otima'),
+      petMood: String(row.pet_mood || 'feliz'),
+      checkedInAt: row.checked_in_at ? String(row.checked_in_at) : null,
+      readyAt: row.ready_at ? String(row.ready_at) : null,
+      completedAt: row.completed_at ? String(row.completed_at) : null,
+    },
+    pet: {
+      name: String(row.pet_name || 'Pet'),
+      species: String(row.pet_species || 'cao'),
+      breed: String(row.pet_breed || ''),
+      size: String(row.pet_size || 'pequeno'),
+      photoUrl: row.pet_photo_url ? String(row.pet_photo_url) : null,
+      avatarColor: String(row.pet_avatar_color || '#125B8C'),
+      avatarConfig,
+    },
+    tutorFirstName: String(row.tutor_name || 'Tutor(a)').trim().split(' ')[0],
+    messages,
+  });
+});
+
+app.get('/api/public/waiting/:token/messages', async (c) => {
+  const token = (c.req.param('token') || '').trim();
+  const appt = await c.env.DB.prepare('SELECT id FROM appointments WHERE tracking_token = ? LIMIT 1')
+    .bind(token)
+    .first<{ id: string }>();
+  if (!appt) return c.json({ error: 'Atendimento não encontrado.' }, 404);
+
+  const res = await c.env.DB.prepare(
+    `SELECT id, appointment_id, sender_role, sender_name, message_text, created_at
+     FROM appointment_messages
+     WHERE appointment_id = ?
+     ORDER BY created_at ASC
+     LIMIT 80`
+  )
+    .bind(appt.id)
+    .all<Record<string, unknown>>();
+
+  return c.json({
+    messages: (res.results || []).map((m) => ({
+      id: String(m.id),
+      appointmentId: String(m.appointment_id),
+      senderRole: (m.sender_role as 'tutor' | 'equipe') || 'equipe',
+      senderName: String(m.sender_name || 'SpacePet'),
+      messageText: String(m.message_text || ''),
+      createdAt: String(m.created_at),
+    })),
+  });
+});
+
+app.post('/api/public/waiting/:token/messages', async (c) => {
+  const token = (c.req.param('token') || '').trim();
+  const body = await c.req.json<{ messageText?: string; senderName?: string }>().catch(() => ({
+    messageText: '',
+    senderName: '',
+  }));
+  const text = (body.messageText || '').trim().slice(0, 400);
+  if (!text) return c.json({ error: 'Escreva uma mensagem antes de enviar.' }, 400);
+
+  const appt = await c.env.DB.prepare(
+    `SELECT a.id, t.name AS tutor_name
+     FROM appointments a
+     LEFT JOIN tutors t ON t.id = a.tutor_id
+     WHERE a.tracking_token = ?
+     LIMIT 1`
+  )
+    .bind(token)
+    .first<{ id: string; tutor_name: string | null }>();
+  if (!appt) return c.json({ error: 'Atendimento não encontrado.' }, 404);
+
+  const id = `msg-${crypto.randomUUID().slice(0, 8)}`;
+  const now = new Date().toISOString();
+  const senderName =
+    (body.senderName || '').trim().slice(0, 40) ||
+    String(appt.tutor_name || 'Tutor(a)').trim().split(' ')[0];
+
+  await c.env.DB.prepare(
+    `INSERT INTO appointment_messages (id, appointment_id, sender_role, sender_name, message_text, created_at)
+     VALUES (?, ?, 'tutor', ?, ?, ?)`
+  )
+    .bind(id, appt.id, senderName, text, now)
+    .run();
+
+  return c.json(
+    {
+      message: {
+        id,
+        appointmentId: appt.id,
+        senderRole: 'tutor',
+        senderName,
+        messageText: text,
+        createdAt: now,
+      } satisfies AppointmentMessage,
+    },
+    201
+  );
+});
+
+app.post('/api/public/waiting/:token/avatar', async (c) => {
+  const token = (c.req.param('token') || '').trim();
+  const body = await c.req.json<{ avatarConfig?: unknown; photoUrl?: unknown }>().catch(() => ({
+    avatarConfig: undefined,
+    photoUrl: undefined,
+  }));
+
+  const row = await c.env.DB.prepare(
+    `SELECT p.id, p.species, p.breed, p.accessory_pref
+     FROM appointments a
+     INNER JOIN pets p ON p.id = a.pet_id
+     WHERE a.tracking_token = ?
+     LIMIT 1`
+  )
+    .bind(token)
+    .first<{ id: string; species: string; breed: string; accessory_pref: string }>();
+
+  if (!row) return c.json({ error: 'Atendimento não encontrado.' }, 404);
+
+  const updates: D1PreparedStatement[] = [];
+  let savedAvatar = undefined;
+  let savedPhoto: string | null | undefined = undefined;
+
+  if (body.avatarConfig !== undefined) {
+    savedAvatar = sanitizeAvatarConfig(
+      body.avatarConfig,
+      defaultAvatarFromPet({
+        species: row.species,
+        breed: row.breed,
+        accessoryPref: row.accessory_pref,
+      })
+    );
+    updates.push(
+      c.env.DB.prepare('UPDATE pets SET avatar_config_json = ? WHERE id = ?').bind(
+        JSON.stringify(savedAvatar),
+        row.id
+      )
+    );
+  }
+
+  if (body.photoUrl !== undefined) {
+    const cleanPhoto = sanitizePhotoUrl(body.photoUrl);
+    if (cleanPhoto === undefined) {
+      return c.json({ error: 'Foto inválida ou muito grande (máx. 250 KB).' }, 400);
+    }
+    savedPhoto = cleanPhoto;
+    updates.push(
+      c.env.DB.prepare('UPDATE pets SET photo_url = ? WHERE id = ?').bind(cleanPhoto, row.id)
+    );
+  }
+
+  if (updates.length > 0) {
+    await c.env.DB.batch(updates);
+  }
+
+  return c.json({ ok: true, avatarConfig: savedAvatar, photoUrl: savedPhoto });
+});
+
+// Public Arcade Game Leaderboard (SpacePet Odyssey)
+app.get('/api/public/arcade/leaderboard', async (c) => {
+  const res = await c.env.DB.prepare(
+    `SELECT id, pet_id, pet_name, pet_breed, avatar_config_json, score, distance_m, created_at
+     FROM arcade_highscores
+     ORDER BY score DESC, distance_m DESC
+     LIMIT 10`
+  ).all<Record<string, unknown>>();
+
+  const leaderboard: ArcadeHighscore[] = (res.results || []).map((r) => ({
+    id: String(r.id),
+    petId: r.pet_id ? String(r.pet_id) : null,
+    petName: String(r.pet_name || 'Astronauta'),
+    petBreed: String(r.pet_breed || 'SpacePet'),
+    avatarConfig: sanitizeAvatarConfig(safeJsonParse(r.avatar_config_json, null)),
+    score: Number(r.score || 0),
+    distanceM: Number(r.distance_m || 0),
+    createdAt: String(r.created_at),
+  }));
+
+  return c.json({ leaderboard });
+});
+
+app.post('/api/public/arcade/highscore', async (c) => {
+  const body = await c.req.json<{
+    trackingToken?: string;
+    petName?: string;
+    petBreed?: string;
+    avatarConfig?: unknown;
+    score?: number;
+    distanceM?: number;
+  }>();
+
+  const score = Math.min(999_999, Math.max(0, Math.round(Number(body.score || 0))));
+  const distanceM = Math.min(99_999, Math.max(0, Math.round(Number(body.distanceM || 0))));
+  if (score <= 0) {
+    return c.json({ ok: false, error: 'Pontuação inválida.' }, 400);
+  }
+
+  let petId: string | null = null;
+  let petName = (body.petName || 'Astronauta').trim().slice(0, 32);
+  let petBreed = (body.petBreed || 'SpacePet').trim().slice(0, 32);
+
+  if (body.trackingToken) {
+    const matched = await c.env.DB.prepare(
+      `SELECT p.id, p.name, p.breed
+       FROM appointments a
+       INNER JOIN pets p ON p.id = a.pet_id
+       WHERE a.tracking_token = ?
+       LIMIT 1`
+    )
+      .bind(body.trackingToken.trim())
+      .first<{ id: string; name: string; breed: string }>();
+    if (matched) {
+      petId = matched.id;
+      petName = matched.name;
+      petBreed = matched.breed;
+    }
+  }
+
+  const avatarConfig = sanitizeAvatarConfig(body.avatarConfig);
+  const id = `hs-${crypto.randomUUID().slice(0, 8)}`;
+  const now = new Date().toISOString();
+
+  await c.env.DB.prepare(
+    `INSERT INTO arcade_highscores (id, pet_id, pet_name, pet_breed, avatar_config_json, score, distance_m, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(id, petId, petName, petBreed, JSON.stringify(avatarConfig), score, distanceM, now)
+    .run();
+
+  return c.json({ ok: true, id, score, distanceM }, 201);
 });
 
 // Unified Bootstrap Payload (zero waterfalls!)
@@ -972,14 +1404,23 @@ app.post('/api/pets', async (c) => {
   const now = new Date().toISOString();
   const palette = ['#125B8C', '#0E7490', '#059669', '#D97706', '#2563EB', '#0F766E'];
   const color = body.avatarColor || palette[Math.floor(Math.random() * palette.length)];
+  const safePhoto = sanitizePhotoUrl(body.photoUrl) ?? null;
+  const avatarCfg = sanitizeAvatarConfig(
+    body.avatarConfig,
+    defaultAvatarFromPet({
+      species: body.species || 'cao',
+      breed: body.breed?.trim() || 'SRD',
+      accessoryPref: body.accessoryPref || 'laco',
+    })
+  );
 
   await c.env.DB.prepare(
     `INSERT INTO pets (
       id, tutor_id, name, species, breed, size, coat_type, weight_kg, birth_date,
       temperament, perfume_level, accessory_pref, special_care, health_alerts_json,
       blade_notes, favorite_groomer, ideal_frequency_days, solo_ride_required,
-      avatar_color, photo_url, last_bath_date, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      avatar_color, photo_url, avatar_config_json, last_bath_date, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       id,
@@ -997,11 +1438,12 @@ app.post('/api/pets', async (c) => {
       body.specialCare || '',
       JSON.stringify(body.healthAlerts || []),
       body.bladeNotes || '',
-      body.favoriteGroomer || 'Bia',
+      body.favoriteGroomer || 'Valéria',
       Number(body.idealFrequencyDays || 14),
       body.soloRideRequired ? 1 : 0,
       color,
-      body.photoUrl || null,
+      safePhoto,
+      JSON.stringify(avatarCfg),
       body.lastBathDate || null,
       now
     )
@@ -1019,6 +1461,15 @@ app.post('/api/pets', async (c) => {
 app.put('/api/pets/:id', async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json<Partial<Pet>>();
+
+  const updatePhoto = Object.prototype.hasOwnProperty.call(body, 'photoUrl');
+  const safePhoto = updatePhoto ? sanitizePhotoUrl(body.photoUrl) : undefined;
+  if (updatePhoto && safePhoto === undefined) {
+    return c.json({ error: 'Foto inválida ou muito grande (máx. 250 KB).' }, 400);
+  }
+  const updateAvatar = Object.prototype.hasOwnProperty.call(body, 'avatarConfig');
+  const avatarJson = updateAvatar && body.avatarConfig ? JSON.stringify(sanitizeAvatarConfig(body.avatarConfig)) : null;
+
   await c.env.DB.prepare(
     `UPDATE pets
      SET name = COALESCE(?, name),
@@ -1035,7 +1486,9 @@ app.put('/api/pets/:id', async (c) => {
          blade_notes = COALESCE(?, blade_notes),
          favorite_groomer = COALESCE(?, favorite_groomer),
          ideal_frequency_days = COALESCE(?, ideal_frequency_days),
-         solo_ride_required = COALESCE(?, solo_ride_required)
+         solo_ride_required = COALESCE(?, solo_ride_required),
+         photo_url = CASE WHEN ? = 1 THEN ? ELSE photo_url END,
+         avatar_config_json = COALESCE(?, avatar_config_json)
      WHERE id = ?`
   )
     .bind(
@@ -1054,6 +1507,9 @@ app.put('/api/pets/:id', async (c) => {
       body.favoriteGroomer ?? null,
       body.idealFrequencyDays != null ? Number(body.idealFrequencyDays) : null,
       body.soloRideRequired != null ? (body.soloRideRequired ? 1 : 0) : null,
+      updatePhoto ? 1 : 0,
+      updatePhoto ? (safePhoto ?? null) : null,
+      avatarJson,
       id
     )
     .run();
@@ -1190,22 +1646,23 @@ app.post('/api/appointments', async (c) => {
     statements.push(
       c.env.DB.prepare(
         `INSERT INTO appointments (
-          id, pet_id, tutor_id, subscription_id, scheduled_date, scheduled_time,
+          id, pet_id, tutor_id, subscription_id, tracking_token, scheduled_date, scheduled_time,
           estimated_end_time, duration_minutes, status, groomer_name, perfume_level,
           accessory_applied, taxi_mode, taxi_fee_cents, pickup_window_start, pickup_window_end,
           services_json, total_cents, payment_status, payment_method, care_notes,
           report_card_notes, coat_condition, pet_mood, credit_consumed, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'agendado', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'otima', 'feliz', 0, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'agendado', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'otima', 'feliz', 0, ?)`
       ).bind(
         id,
         body.petId,
         String(petRow.tutor_id),
         subId,
+        generateTrackingToken(),
         dateIso,
         body.scheduledTime,
         endTime,
         durationMinutes,
-        body.groomerName || String(petRow.favorite_groomer || 'Bia'),
+        body.groomerName || String(petRow.favorite_groomer || 'Valéria'),
         body.perfumeLevel != null ? Number(body.perfumeLevel) : Number(petRow.perfume_level ?? 2),
         body.accessoryApplied || String(petRow.accessory_pref || 'laco'),
         taxiMode,
@@ -1425,8 +1882,71 @@ app.put('/api/appointments/:id', async (c) => {
 
 app.delete('/api/appointments/:id', async (c) => {
   const id = c.req.param('id');
-  await c.env.DB.prepare('DELETE FROM appointments WHERE id = ?').bind(id).run();
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM appointment_messages WHERE appointment_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM appointments WHERE id = ?').bind(id),
+  ]);
   return c.json({ ok: true });
+});
+
+// Team Waiting Room Chat (authenticated)
+app.get('/api/appointments/:id/messages', async (c) => {
+  const id = c.req.param('id');
+  const res = await c.env.DB.prepare(
+    `SELECT id, appointment_id, sender_role, sender_name, message_text, created_at
+     FROM appointment_messages
+     WHERE appointment_id = ?
+     ORDER BY created_at ASC
+     LIMIT 100`
+  )
+    .bind(id)
+    .all<Record<string, unknown>>();
+
+  return c.json({
+    messages: (res.results || []).map((m) => ({
+      id: String(m.id),
+      appointmentId: String(m.appointment_id),
+      senderRole: (m.sender_role as 'tutor' | 'equipe') || 'equipe',
+      senderName: String(m.sender_name || 'SpacePet'),
+      messageText: String(m.message_text || ''),
+      createdAt: String(m.created_at),
+    })),
+  });
+});
+
+app.post('/api/appointments/:id/messages', async (c) => {
+  const id = c.req.param('id');
+  const body = await c.req.json<{ messageText?: string; senderName?: string }>().catch(() => ({
+    messageText: '',
+    senderName: '',
+  }));
+  const text = (body.messageText || '').trim().slice(0, 400);
+  if (!text) return c.json({ error: 'Digite uma mensagem antes de enviar.' }, 400);
+
+  const msgId = `msg-${crypto.randomUUID().slice(0, 8)}`;
+  const now = new Date().toISOString();
+  const senderName = (body.senderName || 'Valéria · SpacePet').trim().slice(0, 40);
+
+  await c.env.DB.prepare(
+    `INSERT INTO appointment_messages (id, appointment_id, sender_role, sender_name, message_text, created_at)
+     VALUES (?, ?, 'equipe', ?, ?, ?)`
+  )
+    .bind(msgId, id, senderName, text, now)
+    .run();
+
+  return c.json(
+    {
+      message: {
+        id: msgId,
+        appointmentId: id,
+        senderRole: 'equipe',
+        senderName,
+        messageText: text,
+        createdAt: now,
+      } satisfies AppointmentMessage,
+    },
+    201
+  );
 });
 
 // Subscriptions (Packages) Create & Renew
@@ -1540,22 +2060,23 @@ app.post('/api/subscriptions', async (c) => {
       stmts.push(
         c.env.DB.prepare(
           `INSERT INTO appointments (
-            id, pet_id, tutor_id, subscription_id, scheduled_date, scheduled_time,
+            id, pet_id, tutor_id, subscription_id, tracking_token, scheduled_date, scheduled_time,
             estimated_end_time, duration_minutes, status, groomer_name, perfume_level,
             accessory_applied, taxi_mode, taxi_fee_cents, pickup_window_start, pickup_window_end,
             services_json, total_cents, payment_status, payment_method, care_notes,
             report_card_notes, coat_condition, pet_mood, credit_consumed, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'agendado', ?, ?, ?, ?, 0, ?, ?, ?, 0, 'pacote', 'pacote', ?, '', 'otima', 'feliz', 0, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'agendado', ?, ?, ?, ?, 0, ?, ?, ?, 0, 'pacote', 'pacote', ?, '', 'otima', 'feliz', 0, ?)`
         ).bind(
           `apt-${crypto.randomUUID().slice(0, 8)}`,
           body.petId,
           String(petRow.tutor_id),
           subId,
+          generateTrackingToken(),
           sessionDate,
           body.preferredTime || '09:00',
           minutesToTime(startMin + dur),
           dur,
-          String(petRow.favorite_groomer || 'Bia'),
+          String(petRow.favorite_groomer || 'Valéria'),
           Number(petRow.perfume_level ?? 2),
           String(petRow.accessory_pref || 'laco'),
           taxiMode,
@@ -2022,6 +2543,8 @@ app.post('/api/admin/clear-demo', async (c) => {
   const now = new Date().toISOString();
 
   const stmts: D1PreparedStatement[] = [
+    c.env.DB.prepare('DELETE FROM appointment_messages'),
+    c.env.DB.prepare('DELETE FROM arcade_highscores'),
     c.env.DB.prepare('DELETE FROM whatsapp_logs'),
     c.env.DB.prepare('DELETE FROM financial_entries'),
     c.env.DB.prepare('DELETE FROM appointments'),
@@ -2053,23 +2576,36 @@ app.post('/api/admin/clear-demo', async (c) => {
 
 // Export full JSON backup (never exports PIN salt/hash)
 app.get('/api/admin/export-backup', async (c) => {
-  const [settingsRow, tutors, pets, catalog, plans, subscriptions, appointments, finance, waLogs] =
-    await Promise.all([
-      c.env.DB.prepare(
-        `SELECT id, shop_name, ceo_name, base_address, base_lat, base_lng, pix_key, whatsapp_phone,
-                fuel_price_brl, vehicle_km_per_liter, vehicle_wear_brl_per_km, vehicle_max_capacity,
-                max_pet_minutes_onboard, groomers_json, cloud_whatsapp_enabled, demo_cleared, updated_at
-         FROM shop_settings WHERE id = 'default'`
-      ).first(),
-      c.env.DB.prepare('SELECT * FROM tutors ORDER BY name ASC').all(),
-      c.env.DB.prepare('SELECT * FROM pets ORDER BY name ASC').all(),
-      c.env.DB.prepare('SELECT * FROM service_catalog ORDER BY base_price_cents ASC').all(),
-      c.env.DB.prepare('SELECT * FROM package_plans ORDER BY price_cents ASC').all(),
-      c.env.DB.prepare('SELECT * FROM subscriptions ORDER BY due_date ASC').all(),
-      c.env.DB.prepare('SELECT * FROM appointments ORDER BY scheduled_date DESC, scheduled_time ASC').all(),
-      c.env.DB.prepare('SELECT * FROM financial_entries ORDER BY entry_date DESC').all(),
-      c.env.DB.prepare('SELECT * FROM whatsapp_logs ORDER BY sent_at DESC').all(),
-    ]);
+  const [
+    settingsRow,
+    tutors,
+    pets,
+    catalog,
+    plans,
+    subscriptions,
+    appointments,
+    messages,
+    highscores,
+    finance,
+    waLogs,
+  ] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT id, shop_name, ceo_name, base_address, base_lat, base_lng, pix_key, whatsapp_phone,
+              fuel_price_brl, vehicle_km_per_liter, vehicle_wear_brl_per_km, vehicle_max_capacity,
+              max_pet_minutes_onboard, groomers_json, cloud_whatsapp_enabled, demo_cleared, updated_at
+       FROM shop_settings WHERE id = 'default'`
+    ).first(),
+    c.env.DB.prepare('SELECT * FROM tutors ORDER BY name ASC').all(),
+    c.env.DB.prepare('SELECT * FROM pets ORDER BY name ASC').all(),
+    c.env.DB.prepare('SELECT * FROM service_catalog ORDER BY base_price_cents ASC').all(),
+    c.env.DB.prepare('SELECT * FROM package_plans ORDER BY price_cents ASC').all(),
+    c.env.DB.prepare('SELECT * FROM subscriptions ORDER BY due_date ASC').all(),
+    c.env.DB.prepare('SELECT * FROM appointments ORDER BY scheduled_date DESC, scheduled_time ASC').all(),
+    c.env.DB.prepare('SELECT * FROM appointment_messages ORDER BY created_at ASC').all(),
+    c.env.DB.prepare('SELECT * FROM arcade_highscores ORDER BY score DESC').all(),
+    c.env.DB.prepare('SELECT * FROM financial_entries ORDER BY entry_date DESC').all(),
+    c.env.DB.prepare('SELECT * FROM whatsapp_logs ORDER BY sent_at DESC').all(),
+  ]);
 
   return c.json({
     exportedAt: new Date().toISOString(),
@@ -2081,6 +2617,8 @@ app.get('/api/admin/export-backup', async (c) => {
     packagePlans: plans.results || [],
     subscriptions: subscriptions.results || [],
     appointments: appointments.results || [],
+    appointmentMessages: messages.results || [],
+    arcadeHighscores: highscores.results || [],
     financialEntries: finance.results || [],
     whatsappLogs: waLogs.results || [],
   });

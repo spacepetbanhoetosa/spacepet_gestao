@@ -15,6 +15,9 @@
   position: sticky;
   top: 0;
   height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: rgba(158, 179, 214, 0.48) transparent;
   border-right: 1px solid rgba(255, 255, 255, 0.08);
 }
 

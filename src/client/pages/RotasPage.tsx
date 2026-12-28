@@ -279,54 +279,50 @@ export function RotasPage() {
       <div
         className="surface-card"
         style={{
-          padding: 14,
+          padding: 16,
           marginBottom: 18,
-          display: 'flex',
-          flexWrap: 'wrap',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 155px), 1fr))',
           gap: 12,
-          alignItems: 'flex-end',
+          alignItems: 'end',
         }}
       >
-        <label className="field" style={{ minWidth: 145 }}>
+        <label className="field">
           <span className="field__label">Data da Operação</span>
           <input
             type="date"
             className="input"
-            style={{ minHeight: 40 }}
             value={selectedDate}
             onChange={(e) => setSelectedDate(e.target.value)}
           />
         </label>
 
-        <label className="field" style={{ width: 125 }}>
+        <label className="field">
           <span className="field__label">Gasolina (R$/L)</span>
           <input
             type="number"
             step="0.05"
             className="input"
-            style={{ minHeight: 40 }}
             value={fuelPrice}
             onChange={(e) => setFuelPrice(Number(e.target.value))}
           />
         </label>
 
-        <label className="field" style={{ width: 120 }}>
+        <label className="field">
           <span className="field__label">Consumo (km/L)</span>
           <input
             type="number"
             step="0.5"
             className="input"
-            style={{ minHeight: 40 }}
             value={kmPerLiter}
             onChange={(e) => setKmPerLiter(Number(e.target.value))}
           />
         </label>
 
-        <label className="field" style={{ width: 125 }}>
+        <label className="field">
           <span className="field__label">Vagas no Carro</span>
           <select
             className="select"
-            style={{ minHeight: 40 }}
             value={maxCapacity}
             onChange={(e) => setMaxCapacity(Number(e.target.value))}
           >
@@ -342,9 +338,10 @@ export function RotasPage() {
             display: 'flex',
             alignItems: 'center',
             gap: 8,
-            fontSize: '0.85rem',
+            fontSize: '0.84rem',
             fontWeight: 700,
-            paddingBottom: 10,
+            minHeight: 46,
+            cursor: 'pointer',
           }}
         >
           <input
@@ -352,14 +349,14 @@ export function RotasPage() {
             checked={includeCompleted}
             onChange={(e) => setIncludeCompleted(e.target.checked)}
           />
-          Incluir paradas já concluídas
+          Incluir concluídas
         </label>
 
         <button
           type="button"
           id="btn-reoptimize-routes"
-          className="btn btn--primary btn--sm"
-          style={{ marginLeft: 'auto', minHeight: 40 }}
+          className="btn btn--primary"
+          style={{ minHeight: 46, width: '100%' }}
           onClick={computeRoutes}
           disabled={loadingPlan}
         >

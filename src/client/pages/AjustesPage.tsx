@@ -431,37 +431,39 @@ export function AjustesPage() {
           />
         </label>
 
-        <label className="field">
-          <span className="field__label">Preço Combustível (R$/L)</span>
-          <input
-            type="number"
-            step="0.01"
-            className="input"
-            value={fuelPrice}
-            onChange={(e) => setFuelPrice(e.target.value)}
-          />
-        </label>
+        <div className="field--full form-grid--3">
+          <label className="field">
+            <span className="field__label">Preço Combustível (R$/L)</span>
+            <input
+              type="number"
+              step="0.01"
+              className="input"
+              value={fuelPrice}
+              onChange={(e) => setFuelPrice(e.target.value)}
+            />
+          </label>
 
-        <label className="field">
-          <span className="field__label">Consumo Urbano do TaxiDog (km/L)</span>
-          <input
-            type="number"
-            step="0.1"
-            className="input"
-            value={kmPerLiter}
-            onChange={(e) => setKmPerLiter(e.target.value)}
-          />
-        </label>
+          <label className="field">
+            <span className="field__label">Consumo Urbano (km/L)</span>
+            <input
+              type="number"
+              step="0.1"
+              className="input"
+              value={kmPerLiter}
+              onChange={(e) => setKmPerLiter(e.target.value)}
+            />
+          </label>
 
-        <label className="field">
-          <span className="field__label">Capacidade Máxima de Caixas (TaxiDog)</span>
-          <input
-            type="number"
-            className="input"
-            value={maxCapacity}
-            onChange={(e) => setMaxCapacity(e.target.value)}
-          />
-        </label>
+          <label className="field">
+            <span className="field__label">Máx. Caixas (TaxiDog)</span>
+            <input
+              type="number"
+              className="input"
+              value={maxCapacity}
+              onChange={(e) => setMaxCapacity(e.target.value)}
+            />
+          </label>
+        </div>
 
         <label className="field field--full">
           <span className="field__label">Equipe de Banhistas &amp; Tosadores (separar por vírgula)</span>

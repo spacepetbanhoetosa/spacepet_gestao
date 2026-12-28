@@ -20,6 +20,7 @@ import {
   type PetSpecies,
   type Temperament,
 } from '../../shared/types';
+import { PetPhotoPicker } from '../components/PetPhotoPicker';
 
 interface ShopPublicInfo {
   shopName: string;
@@ -43,6 +44,7 @@ interface PetDraft {
   healthAlerts: string;
   specialCare: string;
   soloRideRequired: boolean;
+  photoUrl: string | null;
 }
 
 function createEmptyPetDraft(): PetDraft {
@@ -60,6 +62,7 @@ function createEmptyPetDraft(): PetDraft {
     healthAlerts: '',
     specialCare: '',
     soloRideRequired: false,
+    photoUrl: null,
   };
 }
 
@@ -195,6 +198,7 @@ export function PublicIntakePage() {
             healthAlerts: p.healthAlerts,
             specialCare: p.specialCare.trim(),
             soloRideRequired: p.soloRideRequired,
+            photoUrl: p.photoUrl,
           })),
         }),
       });
@@ -354,7 +358,7 @@ export function PublicIntakePage() {
                 <label htmlFor="intake-cep" className="field__label">
                   CEP (opcional — preenche bairro automático)
                 </label>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div className="input-row">
                   <input
                     id="intake-cep"
                     name="cep"
@@ -363,7 +367,6 @@ export function PublicIntakePage() {
                     autoComplete="postal-code"
                     maxLength={9}
                     className="input"
-                    style={{ flex: 1 }}
                     placeholder="18047-630"
                     value={cep}
                     onChange={(e) => {
@@ -477,6 +480,14 @@ export function PublicIntakePage() {
                       </button>
                     ) : null}
                   </div>
+
+                  <PetPhotoPicker
+                    petName={pet.name}
+                    value={pet.photoUrl}
+                    label="Foto do seu Pet (opcional)"
+                    compact
+                    onChange={(url) => updatePet(pet.id, { photoUrl: url })}
+                  />
 
                   <div className="field">
                     <label htmlFor={`pet-name-${pet.id}`} className="field__label">

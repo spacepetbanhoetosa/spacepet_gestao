@@ -206,93 +206,97 @@ export function FinanceiroPage() {
       </div>
 
       {/* Ledger Table / Cards */}
-      <section className="surface-card" style={{ padding: 0, overflow: 'hidden' }}>
-        <div style={{ overflowX: 'auto' }}>
-          <table className="compare-table tabular">
-            <thead>
-              <tr>
-                <th>Lançamento</th>
-                <th>Categoria</th>
-                <th>Vencimento</th>
-                <th>Status</th>
-                <th>Valor</th>
-                <th style={{ textAlign: 'right' }}>Ações</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((item) => (
-                <tr key={item.id}>
-                  <td>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      {item.type === 'receita' ? (
-                        <ArrowUpRight size={17} color="var(--brand-mint)" />
-                      ) : (
-                        <ArrowDownRight size={17} color="var(--brand-coral)" />
-                      )}
-                      <div>
-                        <strong>{item.title}</strong>
-                        {item.tutorName ? (
-                          <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
-                            Cliente: {item.tutorName}
-                          </div>
-                        ) : null}
-                      </div>
-                    </div>
-                  </td>
-                  <td>
-                    <span className="badge badge--neutral">
-                      {CATEGORY_LABELS[item.category] || item.category}
-                    </span>
-                  </td>
-                  <td>{item.dueDate.split('-').reverse().join('/')}</td>
-                  <td>
-                    <span
-                      className={`badge ${
-                        item.status === 'pago' ? 'badge--mint' : 'badge--amber'
-                      }`}
-                    >
-                      {item.status === 'pago' ? 'Quitado' : 'Pendente'} ({item.paymentMethod.toUpperCase()})
-                    </span>
-                  </td>
-                  <td
-                    style={{
-                      fontWeight: 800,
-                      whiteSpace: 'nowrap',
-                      color:
-                        item.type === 'receita' ? 'var(--brand-mint)' : 'var(--brand-coral)',
-                    }}
-                  >
-                    {item.type === 'despesa' ? '- ' : '+ '}
-                    {formatBrl(item.amountCents)}
-                  </td>
-                  <td style={{ textAlign: 'right' }}>
-                    <div style={{ display: 'inline-flex', gap: 6 }}>
-                      {item.status === 'pendente' ? (
-                        <button
-                          type="button"
-                          className="btn btn--soft btn--sm"
-                          onClick={() => handleSettle(item)}
-                        >
-                          <CheckCircle2 size={14} />
-                          Dar Baixa
-                        </button>
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label="Extrato financeiro e lançamentos"
+        className="table-wrapper"
+      >
+        <table className="responsive-table tabular">
+          <thead>
+            <tr>
+              <th>Lançamento</th>
+              <th>Categoria</th>
+              <th>Vencimento</th>
+              <th>Status</th>
+              <th>Valor</th>
+              <th style={{ textAlign: 'right' }}>Ações</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((item) => (
+              <tr key={item.id}>
+                <th>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {item.type === 'receita' ? (
+                      <ArrowUpRight size={17} color="var(--brand-mint)" style={{ flexShrink: 0 }} />
+                    ) : (
+                      <ArrowDownRight size={17} color="var(--brand-coral)" style={{ flexShrink: 0 }} />
+                    )}
+                    <div>
+                      <strong>{item.title}</strong>
+                      {item.tutorName ? (
+                        <div style={{ fontSize: '0.78rem', fontWeight: 400, color: 'var(--ink-muted)' }}>
+                          Cliente: {item.tutorName}
+                        </div>
                       ) : null}
+                    </div>
+                  </div>
+                </th>
+                <td data-label="Categoria">
+                  <span className="badge badge--neutral">
+                    {CATEGORY_LABELS[item.category] || item.category}
+                  </span>
+                </td>
+                <td data-label="Vencimento">{item.dueDate.split('-').reverse().join('/')}</td>
+                <td data-label="Status">
+                  <span
+                    className={`badge ${
+                      item.status === 'pago' ? 'badge--mint' : 'badge--amber'
+                    }`}
+                  >
+                    {item.status === 'pago' ? 'Quitado' : 'Pendente'} ({item.paymentMethod.toUpperCase()})
+                  </span>
+                </td>
+                <td
+                  data-label="Valor"
+                  style={{
+                    fontWeight: 800,
+                    whiteSpace: 'nowrap',
+                    color:
+                      item.type === 'receita' ? 'var(--brand-mint)' : 'var(--brand-coral)',
+                  }}
+                >
+                  {item.type === 'despesa' ? '- ' : '+ '}
+                  {formatBrl(item.amountCents)}
+                </td>
+                <td data-label="Ações" style={{ textAlign: 'right' }}>
+                  <div style={{ display: 'inline-flex', gap: 6 }}>
+                    {item.status === 'pendente' ? (
                       <button
                         type="button"
-                        className="btn btn--ghost btn--sm"
-                        aria-label={`Excluir ${item.title}`}
-                        onClick={() => handleDelete(item.id)}
+                        className="btn btn--soft btn--sm"
+                        onClick={() => handleSettle(item)}
                       >
-                        <Trash2 size={14} />
+                        <CheckCircle2 size={14} />
+                        Dar Baixa
                       </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      aria-label={`Excluir ${item.title}`}
+                      onClick={() => handleDelete(item.id)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
       <ModalDialog
         open={modalOpen}

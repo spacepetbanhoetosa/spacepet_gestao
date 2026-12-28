@@ -1,3 +1,7 @@
+import type { PetAvatarConfig } from './avatar';
+
+export type { PetAvatarConfig };
+
 export type PetSpecies = 'cao' | 'gato';
 export type PetSize = 'mini' | 'pequeno' | 'medio' | 'grande' | 'gigante';
 export type CoatType = 'curta' | 'media' | 'longa' | 'dupla' | 'cacheada';
@@ -59,6 +63,7 @@ export interface Pet {
   soloRideRequired: boolean;
   avatarColor: string;
   photoUrl?: string | null;
+  avatarConfig?: PetAvatarConfig | null;
   lastBathDate?: string | null;
   createdAt: string;
 }
@@ -81,11 +86,32 @@ export interface AppointmentServiceLine {
   durationMinutes: number;
 }
 
+export interface AppointmentMessage {
+  id: string;
+  appointmentId: string;
+  senderRole: 'tutor' | 'equipe';
+  senderName: string;
+  messageText: string;
+  createdAt: string;
+}
+
+export interface ArcadeHighscore {
+  id: string;
+  petId?: string | null;
+  petName: string;
+  petBreed: string;
+  avatarConfig: PetAvatarConfig;
+  score: number;
+  distanceM: number;
+  createdAt: string;
+}
+
 export interface Appointment {
   id: string;
   petId: string;
   tutorId: string;
   subscriptionId?: string | null;
+  trackingToken?: string;
   scheduledDate: string; // YYYY-MM-DD
   scheduledTime: string; // HH:mm
   estimatedEndTime: string; // HH:mm
@@ -119,6 +145,9 @@ export interface Appointment {
   petHealthAlerts?: string[];
   petSoloRideRequired?: boolean;
   petAvatarColor?: string;
+  petPhotoUrl?: string | null;
+  petAvatarConfig?: PetAvatarConfig | null;
+  unreadTutorMessages?: number;
   tutorName?: string;
   tutorPhone?: string;
   tutorNeighborhood?: string;

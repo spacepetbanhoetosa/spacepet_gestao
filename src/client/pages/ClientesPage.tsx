@@ -17,6 +17,8 @@ import {
 import { useWorkspace } from '../context/WorkspaceContext';
 import { ModalDialog } from '../components/ModalDialog';
 import { ClientOnboardingModal } from '../components/ClientOnboardingModal';
+import { PetAvatar } from '../components/PetAvatar';
+import { PetPhotoPicker } from '../components/PetPhotoPicker';
 import { apiRequest, dispatchWhatsapp } from '../lib/api';
 import {
   PERFUME_LABELS,
@@ -58,6 +60,7 @@ export function ClientesPage() {
   const [exAlerts, setExAlerts] = useState('');
   const [exCare, setExCare] = useState('');
   const [exSolo, setExSolo] = useState(false);
+  const [exPhotoUrl, setExPhotoUrl] = useState<string | null>(null);
   const [lookingUpCep, setLookingUpCep] = useState(false);
   const [savingExpress, setSavingExpress] = useState(false);
 
@@ -78,6 +81,7 @@ export function ClientesPage() {
   const [pGroomer, setPGroomer] = useState('Valéria');
   const [pFreq, setPFreq] = useState('14');
   const [pSolo, setPSolo] = useState(false);
+  const [pPhotoUrl, setPPhotoUrl] = useState<string | null>(null);
 
   const pets = data?.pets || [];
   const tutors = data?.tutors || [];
@@ -122,6 +126,7 @@ export function ClientesPage() {
     setPGroomer(data?.settings.groomers?.[0] || 'Valéria');
     setPFreq('14');
     setPSolo(false);
+    setPPhotoUrl(null);
     setPetModalOpen(true);
   };
 
@@ -143,6 +148,7 @@ export function ClientesPage() {
     setPGroomer(pet.favoriteGroomer);
     setPFreq(String(pet.idealFrequencyDays));
     setPSolo(pet.soloRideRequired);
+    setPPhotoUrl(pet.photoUrl ?? null);
     setPetModalOpen(true);
   };
 
@@ -210,6 +216,7 @@ export function ClientesPage() {
         favoriteGroomer: data?.settings.groomers?.[0] || 'Valéria',
         idealFrequencyDays: 14,
         soloRideRequired: exSolo,
+        photoUrl: exPhotoUrl,
       });
 
       setExpressOpen(false);
@@ -223,6 +230,7 @@ export function ClientesPage() {
       setExAlerts('');
       setExCare('');
       setExSolo(false);
+      setExPhotoUrl(null);
       await refresh(true);
       notifyToast(`Tutor ${exName} e pet ${exPetName} cadastrados de uma só vez!`);
     } catch (err) {
@@ -256,6 +264,7 @@ export function ClientesPage() {
       favoriteGroomer: pGroomer,
       idealFrequencyDays: Number(pFreq || 14),
       soloRideRequired: pSolo,
+      photoUrl: pPhotoUrl,
     };
 
     try {
@@ -503,9 +512,13 @@ export function ClientesPage() {
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
                 <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                  <div className="pet-avatar" style={{ background: pet.avatarColor }}>
-                    {pet.name.slice(0, 1).toUpperCase()}
-                  </div>
+                  <PetAvatar
+                    name={pet.name}
+                    photoUrl={pet.photoUrl}
+                    avatarColor={pet.avatarColor}
+                    avatarConfig={pet.avatarConfig}
+                    size={48}
+                  />
                   <div>
                     <h2 style={{ fontSize: '1.12rem', display: 'flex', alignItems: 'center', gap: 6 }}>
                       {pet.name}
@@ -692,7 +705,7 @@ export function ClientesPage() {
 
           <div className="field">
             <label htmlFor="ex-cep" className="field__label">CEP (busca rua e bairro)</label>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div className="input-row">
               <input
                 id="ex-cep"
                 type="text"
@@ -700,7 +713,6 @@ export function ClientesPage() {
                 autoComplete="postal-code"
                 maxLength={9}
                 className="input"
-                style={{ flex: 1 }}
                 value={exCep}
                 onChange={(e) => {
                   const v = e.target.value;
@@ -748,6 +760,14 @@ export function ClientesPage() {
           <div className="field--full" style={{ fontWeight: 700, color: 'var(--brand-primary)', fontSize: '0.88rem', paddingTop: 6 }}>
             2. Primeiro Pet da Família
           </div>
+
+          <PetPhotoPicker
+            petName={exPetName}
+            value={exPhotoUrl}
+            label="Foto do Pet (opcional)"
+            compact
+            onChange={setExPhotoUrl}
+          />
 
           <div className="field">
             <label htmlFor="ex-pet-name" className="field__label">Nome do Pet *</label>
@@ -875,6 +895,14 @@ export function ClientesPage() {
         }
       >
         <form id="pet-form" onSubmit={handleSavePet} className="form-grid">
+          <PetPhotoPicker
+            petName={pName}
+            value={pPhotoUrl}
+            label="Foto do Pet no Passaporte"
+            compact
+            onChange={setPPhotoUrl}
+          />
+
           <label className="field field--full">
             <span className="field__label">Tutor Responsável</span>
             <select
