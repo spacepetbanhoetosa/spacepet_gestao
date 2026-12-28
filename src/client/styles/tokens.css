@@ -64,8 +64,16 @@
   --scrollbar-thumb: #556d91;
   --scrollbar-track: #e6edf7;
 
+  --in-oklab: ;
+
   accent-color: var(--brand-primary);
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+  }
 }
 
 /* Automatic OS Dark Mode — "Órbita Noturna" (Strictly Navy + Sky Cyan + Lunar Gold, zero purple-on-dark) */

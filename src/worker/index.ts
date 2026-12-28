@@ -17,6 +17,7 @@ import type {
   AppointmentServiceLine,
   AppointmentStatus,
   ArcadeHighscore,
+  FinanceAppointmentRecord,
   FinancialEntry,
   PackagePlan,
   Pet,
@@ -1202,6 +1203,7 @@ app.get('/api/bootstrap', async (c) => {
     weekCountsRes,
     subsRes,
     finRes,
+    finApptsRes,
   ] = await Promise.all([
     c.env.DB.prepare('SELECT * FROM shop_settings WHERE id = ?').bind('default').first(),
     c.env.DB.prepare('SELECT * FROM service_catalog WHERE active = 1 ORDER BY base_price_cents ASC').all(),
@@ -1237,7 +1239,24 @@ app.get('/api/bootstrap', async (c) => {
       LEFT JOIN tutors t ON t.id = s.tutor_id
       ORDER BY s.due_date ASC
     `).all(),
-    c.env.DB.prepare('SELECT * FROM financial_entries ORDER BY entry_date DESC, created_at DESC LIMIT 120').all(),
+    c.env.DB.prepare('SELECT * FROM financial_entries ORDER BY entry_date DESC, created_at DESC LIMIT 300').all(),
+    c.env.DB.prepare(`
+      SELECT
+        a.id, a.pet_id, a.tutor_id, a.subscription_id,
+        a.scheduled_date, a.scheduled_time, a.duration_minutes,
+        a.status, a.groomer_name, a.taxi_mode, a.taxi_fee_cents,
+        a.services_json, a.total_cents, a.payment_status, a.payment_method,
+        p.name AS pet_name, p.breed AS pet_breed, p.size AS pet_size, p.species AS pet_species,
+        t.name AS tutor_name, t.phone AS tutor_phone
+      FROM appointments a
+      LEFT JOIN pets p ON p.id = a.pet_id
+      LEFT JOIN tutors t ON t.id = a.tutor_id
+      WHERE a.scheduled_date BETWEEN ? AND ? AND a.status != 'cancelado'
+      ORDER BY a.scheduled_date DESC, a.scheduled_time DESC
+      LIMIT 400
+    `)
+      .bind(shiftIsoDate(todayIso, -60), shiftIsoDate(todayIso, 14))
+      .all(),
   ]);
 
   const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN);
@@ -1279,6 +1298,29 @@ app.get('/api/bootstrap', async (c) => {
   const financialEntries = (finRes.results || []).map((r) =>
     mapFinance(r as Record<string, unknown>)
   );
+  const financeAppointments: FinanceAppointmentRecord[] = (finApptsRes.results || []).map((r) => ({
+    id: String(r.id),
+    petId: String(r.pet_id),
+    tutorId: String(r.tutor_id),
+    subscriptionId: r.subscription_id ? String(r.subscription_id) : null,
+    scheduledDate: String(r.scheduled_date),
+    scheduledTime: String(r.scheduled_time),
+    durationMinutes: Number(r.duration_minutes || 50),
+    status: String(r.status) as AppointmentStatus,
+    groomerName: String(r.groomer_name || 'Valéria'),
+    taxiMode: (r.taxi_mode as Appointment['taxiMode']) || 'nenhum',
+    taxiFeeCents: Number(r.taxi_fee_cents || 0),
+    services: safeJsonParse<AppointmentServiceLine[]>(r.services_json, []),
+    totalCents: Number(r.total_cents || 0),
+    paymentStatus: (r.payment_status as Appointment['paymentStatus']) || 'pendente',
+    paymentMethod: (r.payment_method as Appointment['paymentMethod']) || 'pix',
+    petName: r.pet_name ? String(r.pet_name) : undefined,
+    petBreed: r.pet_breed ? String(r.pet_breed) : undefined,
+    petSize: r.pet_size ? (String(r.pet_size) as Pet['size']) : undefined,
+    petSpecies: r.pet_species ? (String(r.pet_species) as Pet['species']) : undefined,
+    tutorName: r.tutor_name ? String(r.tutor_name) : undefined,
+    tutorPhone: r.tutor_phone ? String(r.tutor_phone) : undefined,
+  }));
 
   const smartSuggestions = computeSmartSuggestions({
     todayIso,
@@ -1308,6 +1350,7 @@ app.get('/api/bootstrap', async (c) => {
     tutors,
     pets,
     appointments,
+    financeAppointments,
     weekCounts,
     subscriptions,
     financialEntries,
@@ -1677,6 +1720,30 @@ app.post('/api/appointments', async (c) => {
         now
       )
     );
+
+    if (paymentStatus === 'pago' && totalCents > 0) {
+      const tutorRow = await c.env.DB.prepare('SELECT name FROM tutors WHERE id = ?')
+        .bind(String(petRow.tutor_id))
+        .first<{ name: string }>();
+      statements.push(
+        c.env.DB.prepare(
+          `INSERT INTO financial_entries (
+            id, type, category, title, amount_cents, entry_date, due_date, status,
+            payment_method, appointment_id, subscription_id, tutor_name, notes, created_at
+          ) VALUES (?, 'receita', 'servico_avulso', ?, ?, ?, ?, 'pago', ?, ?, NULL, ?, 'Pagamento antecipado no agendamento', ?)`
+        ).bind(
+          `fin-${crypto.randomUUID().slice(0, 8)}`,
+          `Atendimento · ${petRow.name || 'Pet'}`,
+          totalCents,
+          dateIso,
+          dateIso,
+          body.paymentMethod || 'pix',
+          id,
+          tutorRow?.name || null,
+          now
+        )
+      );
+    }
   }
 
   await c.env.DB.batch(statements);
@@ -2183,9 +2250,37 @@ app.post('/api/finance', async (c) => {
 app.patch('/api/finance/:id', async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json<{ status?: 'pago' | 'pendente' }>();
-  await c.env.DB.prepare('UPDATE financial_entries SET status = COALESCE(?, status) WHERE id = ?')
-    .bind(body.status ?? null, id)
-    .run();
+  const existing = await c.env.DB.prepare(
+    'SELECT appointment_id, subscription_id FROM financial_entries WHERE id = ? LIMIT 1'
+  )
+    .bind(id)
+    .first<{ appointment_id: string | null; subscription_id: string | null }>();
+
+  const stmts: D1PreparedStatement[] = [
+    c.env.DB.prepare('UPDATE financial_entries SET status = COALESCE(?, status) WHERE id = ?').bind(
+      body.status ?? null,
+      id
+    ),
+  ];
+
+  if (body.status === 'pago' && existing) {
+    if (existing.appointment_id) {
+      stmts.push(
+        c.env.DB.prepare(
+          "UPDATE appointments SET payment_status = 'pago' WHERE id = ? AND payment_status = 'pendente'"
+        ).bind(existing.appointment_id)
+      );
+    }
+    if (existing.subscription_id) {
+      stmts.push(
+        c.env.DB.prepare(
+          "UPDATE subscriptions SET payment_status = 'pago' WHERE id = ? AND payment_status = 'pendente'"
+        ).bind(existing.subscription_id)
+      );
+    }
+  }
+
+  await c.env.DB.batch(stmts);
   return c.json({ ok: true });
 });
 

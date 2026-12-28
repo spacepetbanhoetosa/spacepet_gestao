@@ -647,7 +647,7 @@
 .input:hover,
 .select:hover,
 .textarea:hover {
-  border-color: color-mix(in srgb, var(--brand-primary) 45%, var(--border-strong));
+  border-color: color-mix(in oklab, var(--brand-primary) 45%, var(--border-strong));
 }
 
 .input:focus,
@@ -1703,5 +1703,401 @@ dialog.space-dialog[open] {
   border-radius: 999px;
   animation: spacepet-pulse 1.8s ease-in-out infinite;
 }
+
+/* Grooming Financial Dashboard */
+.finance-goal-banner {
+  background: linear-gradient(135deg var(--in-oklab), #0b1f44 0%, #113a6e 56%, #0f5677 100%);
+  border: 1px solid rgba(125, 211, 252, 0.24);
+  border-radius: var(--radius-xl);
+  padding: 20px 22px;
+  color: #f4f8ff;
+  box-shadow: var(--shadow-md);
+  margin-bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.finance-goal-banner__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.finance-goal-banner__track {
+  height: 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+  position: relative;
+}
+
+.finance-goal-banner__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg var(--in-oklab), #38bdf8, #34d399);
+  transition: width 0.35s ease;
+}
+
+.finance-goal-banner__fill--scheduled {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(251, 191, 36, 0.72);
+  transition: left 0.35s ease, width 0.35s ease;
+}
+
+.finance-goal-banner__meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+  color: #d6e6fa;
+}
+
+.finance-goal-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.finance-goal-edit input {
+  width: 128px;
+  height: 36px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(6, 16, 38, 0.55);
+  color: #f4f8ff;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.finance-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.kpi-card__sub {
+  font-size: 0.77rem;
+  color: var(--ink-secondary);
+  margin-top: 5px;
+  line-height: 1.35;
+}
+
+.finance-dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 18px;
+  align-items: stretch;
+}
+
+@media (max-width: 920px) {
+  .finance-dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.finance-section-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.finance-section-title h2 {
+  font-size: 1.06rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Accessible Donut Chart (CSS conic-gradient paired with semantic <dl>) */
+.donut-layout {
+  display: grid;
+  grid-template-columns: 152px minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+}
+
+@media (max-width: 520px) {
+  .donut-layout {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+}
+
+.donut-ring {
+  width: 152px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+.donut-ring__hole {
+  width: 96px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 6px;
+  box-shadow: var(--shadow-xs);
+}
+
+.donut-ring__hole span {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.donut-ring__hole strong {
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: var(--ink-primary);
+}
+
+.donut-legend {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.donut-legend__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.85rem;
+}
+
+.donut-legend__row dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-secondary);
+  font-weight: 700;
+  min-width: 0;
+}
+
+.donut-legend__row dd {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.color-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+/* Proportional Horizontal Meters */
+.meter-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.meter-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.meter-row__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.84rem;
+  flex-wrap: wrap;
+}
+
+.meter-track {
+  height: 9px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+
+.meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.28s ease;
+}
+
+/* Grouped Bar Chart (SVG) */
+.cashflow-chart {
+  width: 100%;
+  overflow-x: auto;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+.cashflow-chart svg {
+  width: 100%;
+  min-width: 420px;
+  height: auto;
+  display: block;
+}
+
+.cashflow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  margin-top: 8px;
+}
+
+.cashflow-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Groomer Productivity Card Rows */
+.groomer-row {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.groomer-row__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* Receivables Queue */
+.receivable-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 12px;
+}
+
+.receivable-item {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.receivable-item__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.receivable-item__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: auto;
+}
+
+/* TaxiDog Balance Tiles */
+.taxidog-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 480px) {
+  .taxidog-stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.taxidog-stat-tile {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.taxidog-stat-tile span {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.taxidog-stat-tile strong {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Finance ledger toolbar */
+.finance-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.finance-toolbar__search {
+  position: relative;
+  flex: 1 1 230px;
+  min-width: 0;
+}
+
+.finance-toolbar__category {
+  flex: 0 1 220px;
+  min-width: 170px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .finance-goal-banner__fill,
+  .finance-goal-banner__fill--scheduled,
+  .meter-fill {
+    transition: none;
+  }
+}
+
 
 

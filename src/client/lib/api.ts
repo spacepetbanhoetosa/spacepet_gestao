@@ -1,5 +1,6 @@
 import type {
   Appointment,
+  FinanceAppointmentRecord,
   FinancialEntry,
   LiveAlert,
   PackagePlan,
@@ -23,6 +24,7 @@ export interface BootstrapPayload {
   tutors: Tutor[];
   pets: Pet[];
   appointments: Appointment[];
+  financeAppointments?: FinanceAppointmentRecord[];
   weekCounts: Record<string, number>;
   subscriptions: Subscription[];
   financialEntries: FinancialEntry[];
