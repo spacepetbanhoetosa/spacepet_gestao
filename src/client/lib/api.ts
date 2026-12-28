@@ -64,6 +64,35 @@ export function setStoredTeamPin(pin: string): void {
   sessionStorage.setItem(PIN_KEY, pin);
 }
 
+export function clearStoredTeamPin(): void {
+  localStorage.removeItem(PIN_KEY);
+  sessionStorage.removeItem(PIN_KEY);
+}
+
+export function hasStoredTeamPin(): boolean {
+  return Boolean(sessionStorage.getItem(PIN_KEY) || localStorage.getItem(PIN_KEY));
+}
+
+export async function verifyTeamPin(pin: string): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch('/api/auth/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin }),
+  });
+  const payload = await res.json().catch(() => ({ ok: false }));
+  if (res.ok && payload.ok) {
+    return { ok: true };
+  }
+  return { ok: false, error: payload.error || 'PIN incorreto. Confira com a Valéria.' };
+}
+
+function emitPinRequired(): void {
+  clearStoredTeamPin();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('spacepet:pin-required'));
+  }
+}
+
 export function getOutboxQueue(): OutboxItem[] {
   try {
     const raw = localStorage.getItem(OUTBOX_KEY);
@@ -96,6 +125,11 @@ export async function flushOfflineOutbox(): Promise<number> {
         headers: getHeaders(),
         body: item.body != null ? JSON.stringify(item.body) : undefined,
       });
+      if (res.status === 401) {
+        remaining.push(item);
+        emitPinRequired();
+        continue;
+      }
       if (res.ok || (res.status >= 400 && res.status < 500)) {
         flushed++;
       } else {
@@ -122,6 +156,9 @@ export async function fetchBootstrap(date?: string): Promise<{
     });
     if (res.status === 401) {
       const err = await res.json().catch(() => ({}));
+      if (err.requiresPin) {
+        clearStoredTeamPin();
+      }
       throw Object.assign(new Error(err.error || 'Não autorizado'), {
         requiresPin: Boolean(err.requiresPin),
       });
@@ -160,6 +197,9 @@ export async function apiRequest<T = unknown>(
     });
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
+      if (res.status === 401 && errBody.requiresPin) {
+        emitPinRequired();
+      }
       throw new Error(errBody.error || `Falha na requisição (${res.status})`);
     }
     const data = (await res.json()) as T;

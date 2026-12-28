@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import {
+  SAMPLE_CSV_TEMPLATE,
+  parseFreeformWhatsappList,
+  parseSpreadsheetImport,
+  resolveSorocabaCoords,
+} from '../bulkImport';
+
+describe('bulkImport engine (SpacePet Sorocaba)', () => {
+  it('parses semicolon CSV template with headers and Sorocaba coords', () => {
+    const rows = parseSpreadsheetImport(SAMPLE_CSV_TEMPLATE);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].tutorName).toBe('Juliana Prado');
+    expect(rows[0].tutorPhone).toBe('15991234567');
+    expect(rows[0].petName).toBe('Thor');
+    expect(rows[0].perfumeLevel).toBe(0);
+    expect(rows[0].neighborhood).toBe('Parque Campolim');
+    expect(rows[0].lat).toBeCloseTo(-23.5321, 3);
+    expect(rows[1].petName).toBe('Mel');
+    expect(rows[1].idealFrequencyDays).toBe(7);
+  });
+
+  it('parses tab-separated cells pasted directly from Excel or Google Sheets', () => {
+    const tsv = [
+      'Tutor\tWhatsApp\tPet\tRaça\tBairro\tPerfume',
+      'Ana Paula\t(15) 99111-2233\tNina\tPersa\tWanel Ville\tzero',
+    ].join('\n');
+    const rows = parseSpreadsheetImport(tsv);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].tutorPhone).toBe('15991112233');
+    expect(rows[0].species).toBe('gato');
+    expect(rows[0].perfumeLevel).toBe(0);
+    expect(rows[0].neighborhood).toBe('Wanel Ville');
+  });
+
+  it('parses freeform WhatsApp/notebook lists into structured pets', () => {
+    const raw = [
+      'Juliana Prado - (15) 99123-4567 - Thor - Spitz Alemão - Campolim - Rua Comitre, 120 - sem perfume - ouvido sensível',
+      '• Pedro Lima | 15 99888-7766 | Bolt | Golden | Santa Rosália | viagem solo',
+    ].join('\n');
+
+    const rows = parseFreeformWhatsappList(raw);
+    expect(rows).toHaveLength(2);
+
+    expect(rows[0].tutorName).toBe('Juliana Prado');
+    expect(rows[0].tutorPhone).toBe('15991234567');
+    expect(rows[0].petName).toBe('Thor');
+    expect(rows[0].breed).toBe('Spitz Alemão');
+    expect(rows[0].neighborhood).toBe('Parque Campolim');
+    expect(rows[0].perfumeLevel).toBe(0);
+    expect(rows[0].healthAlerts).toContain('Ouvido sensível');
+    expect(rows[0].addressLine).toContain('Rua Comitre');
+
+    expect(rows[1].tutorName).toBe('Pedro Lima');
+    expect(rows[1].petName).toBe('Bolt');
+    expect(rows[1].size).toBe('grande');
+    expect(rows[1].neighborhood).toBe('Santa Rosália');
+    expect(rows[1].soloRideRequired).toBe(true);
+  });
+
+  it('falls back to SpacePet Sorocaba base coords for unknown neighborhoods', () => {
+    const hit = resolveSorocabaCoords('Bairro Novo', '');
+    expect(hit.lat).toBeCloseTo(-23.5062, 4);
+    expect(hit.lng).toBeCloseTo(-47.4608, 4);
+  });
+});

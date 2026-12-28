@@ -1,9 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
+  clearStoredTeamPin,
   fetchBootstrap,
   flushOfflineOutbox,
   getOutboxQueue,
   setStoredTeamPin,
+  verifyTeamPin,
   type BootstrapPayload,
 } from '../lib/api';
 import type { PerfumeLevel, TaxiMode } from '../../shared/types';
@@ -27,7 +29,10 @@ interface WorkspaceContextValue {
   loading: boolean;
   error: string | null;
   requiresPin: boolean;
-  submitPin: (pin: string) => void;
+  pinError: string | null;
+  verifyingPin: boolean;
+  submitPin: (pin: string) => Promise<void>;
+  lockStation: () => void;
   selectedDate: string;
   setSelectedDate: (iso: string) => void;
   isOnline: boolean;
@@ -58,6 +63,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [requiresPin, setRequiresPin] = useState<boolean>(false);
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [verifyingPin, setVerifyingPin] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -112,10 +119,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         }
         setFromOfflineCache(res.fromOfflineCache);
         setRequiresPin(false);
+        setPinError(null);
         setPendingOutboxCount(getOutboxQueue().length);
       } catch (err) {
         if ((err as { requiresPin?: boolean })?.requiresPin) {
           setRequiresPin(true);
+          setData(null);
         } else {
           setError((err as Error).message || 'Erro ao carregar dados da estação');
         }
@@ -129,6 +138,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void loadData(selectedDate || undefined);
   }, [selectedDate, loadData]);
+
+  useEffect(() => {
+    const onPinRequired = () => {
+      setRequiresPin(true);
+      setData(null);
+      setPinError('Sessão bloqueada. Informe o PIN da equipe SpacePet.');
+    };
+    window.addEventListener('spacepet:pin-required', onPinRequired);
+    return () => window.removeEventListener('spacepet:pin-required', onPinRequired);
+  }, []);
 
   // Handle Android PWA Share Target & Shortcut query params (?shared_text=... or ?quick=new-mission)
   useEffect(() => {
@@ -197,12 +216,38 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const submitPin = useCallback(
-    (pin: string) => {
-      setStoredTeamPin(pin);
-      void loadData(selectedDate || undefined);
+    async (pin: string) => {
+      const clean = pin.trim();
+      if (!clean) {
+        setPinError('Digite o PIN da equipe SpacePet.');
+        return;
+      }
+      setVerifyingPin(true);
+      setPinError(null);
+      try {
+        const res = await verifyTeamPin(clean);
+        if (!res.ok) {
+          clearStoredTeamPin();
+          setPinError(res.error || 'PIN incorreto. Confira com a Valéria ou equipe SpacePet.');
+          return;
+        }
+        setStoredTeamPin(clean);
+        await loadData(selectedDate || undefined);
+      } catch {
+        setPinError('Não foi possível validar o PIN agora. Verifique sua conexão.');
+      } finally {
+        setVerifyingPin(false);
+      }
     },
     [loadData, selectedDate]
   );
+
+  const lockStation = useCallback(() => {
+    clearStoredTeamPin();
+    setData(null);
+    setPinError(null);
+    setRequiresPin(true);
+  }, []);
 
   const openNewMission = useCallback((prefill?: NewMissionPrefill) => {
     setNewMissionPrefill(prefill || null);
@@ -229,7 +274,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         loading,
         error,
         requiresPin,
+        pinError,
+        verifyingPin,
         submitPin,
+        lockStation,
         selectedDate: selectedDate || data?.todayIso || '',
         setSelectedDate,
         isOnline,
