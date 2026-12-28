@@ -24,7 +24,7 @@
     {
       "binding": "DB",
       "database_name": "spacepet-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "b2023cac-a1f4-4af8-811e-fe3618bfc495",
       "migrations_dir": "migrations"
     }
   ],
