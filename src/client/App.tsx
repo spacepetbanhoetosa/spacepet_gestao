@@ -10,6 +10,7 @@ import { PacotesPage } from './pages/PacotesPage';
 import { FinanceiroPage } from './pages/FinanceiroPage';
 import { AjustesPage } from './pages/AjustesPage';
 import { PublicIntakePage } from './pages/PublicIntakePage';
+import { WaitingRoomPage } from './pages/WaitingRoomPage';
 
 function PinGate({ children }: { children: React.ReactNode }) {
   const { requiresPin, pinError, verifyingPin, submitPin, loading, data } = useWorkspace();
@@ -140,18 +141,30 @@ function PinGate({ children }: { children: React.ReactNode }) {
           {verifyingPin ? 'Verificando PIN...' : 'Entrar na Estação'}
         </button>
 
-        <a
-          href="/cadastro"
-          style={{
-            textAlign: 'center',
-            fontSize: '0.82rem',
-            color: 'var(--brand-primary)',
-            fontWeight: 700,
-            textDecoration: 'none',
-          }}
-        >
-          É cliente? Fazer auto-cadastro do pet →
-        </a>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, textAlign: 'center' }}>
+          <a
+            href="/cadastro"
+            style={{
+              fontSize: '0.82rem',
+              color: 'var(--brand-primary)',
+              fontWeight: 700,
+              textDecoration: 'none',
+            }}
+          >
+            É cliente? Fazer auto-cadastro do pet →
+          </a>
+          <a
+            href="/espera"
+            style={{
+              fontSize: '0.82rem',
+              color: 'var(--ink-secondary)',
+              fontWeight: 700,
+              textDecoration: 'none',
+            }}
+          >
+            Acompanhar meu pet na Sala de Espera &amp; Game →
+          </a>
+        </div>
       </form>
     </div>
   );
@@ -161,8 +174,10 @@ export function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* Public tutor self-registration route (outside PinGate) */}
+        {/* Public tutor self-registration & virtual waiting room routes (outside PinGate) */}
         <Route path="/cadastro" element={<PublicIntakePage />} />
+        <Route path="/espera" element={<WaitingRoomPage />} />
+        <Route path="/espera/:token" element={<WaitingRoomPage />} />
 
         {/* Protected SpacePet team workspace */}
         <Route

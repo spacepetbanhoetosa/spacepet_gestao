@@ -781,39 +781,41 @@ export function PacotesPage() {
             />
           </label>
 
-          <label className="field">
-            <span className="field__label">Preço (R$) *</span>
-            <input
-              type="number"
-              step="0.01"
-              className="input"
-              value={plPriceReais}
-              onChange={(e) => setPlPriceReais(e.target.value)}
-              required
-            />
-          </label>
+          <div className="field--full form-grid--3">
+            <label className="field">
+              <span className="field__label">Preço (R$) *</span>
+              <input
+                type="number"
+                step="0.01"
+                className="input"
+                value={plPriceReais}
+                onChange={(e) => setPlPriceReais(e.target.value)}
+                required
+              />
+            </label>
 
-          <label className="field">
-            <span className="field__label">Qtd. de Banhos *</span>
-            <input
-              type="number"
-              min="1"
-              className="input"
-              value={plBaths}
-              onChange={(e) => setPlBaths(e.target.value)}
-              required
-            />
-          </label>
+            <label className="field">
+              <span className="field__label">Qtd. de Banhos *</span>
+              <input
+                type="number"
+                min="1"
+                className="input"
+                value={plBaths}
+                onChange={(e) => setPlBaths(e.target.value)}
+                required
+              />
+            </label>
 
-          <label className="field">
-            <span className="field__label">Validade (dias)</span>
-            <input
-              type="number"
-              className="input"
-              value={plValidity}
-              onChange={(e) => setPlValidity(e.target.value)}
-            />
-          </label>
+            <label className="field">
+              <span className="field__label">Validade (dias)</span>
+              <input
+                type="number"
+                className="input"
+                value={plValidity}
+                onChange={(e) => setPlValidity(e.target.value)}
+              />
+            </label>
+          </div>
 
           <label className="field">
             <span className="field__label">Intervalo (7=sem., 14=quinz.)</span>
@@ -825,7 +827,7 @@ export function PacotesPage() {
             />
           </label>
 
-          <label className="field field--full">
+          <label className="field">
             <span className="field__label">Economia exibida (%)</span>
             <input
               type="number"

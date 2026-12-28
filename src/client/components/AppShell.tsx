@@ -4,6 +4,7 @@ import {
   Bell,
   CalendarHeart,
   Download,
+  Gamepad2,
   Lock,
   Moon,
   Plus,
@@ -153,6 +154,16 @@ export function AppShell() {
               </a>
             );
           })}
+
+          <a
+            href="/espera"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rail-link"
+          >
+            <Gamepad2 size={19} />
+            <span>Sala de Espera &amp; Game</span>
+          </a>
 
           <a
             href="/ajustes"

@@ -5,11 +5,13 @@ import {
   CalendarPlus,
   CheckCircle2,
   Clock,
+  Copy,
   MessageCircle,
   Sparkles,
   Truck,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { PetAvatar } from '../components/PetAvatar';
 import { apiRequest, dispatchWhatsapp } from '../lib/api';
 import {
   PERFUME_LABELS,
@@ -127,9 +129,13 @@ export function AgendaPage() {
         : appt.status === 'embarque'
           ? 'taxidog_saindo'
           : 'confirmacao';
+    const trackingUrl = appt.trackingToken
+      ? `${window.location.origin}/espera/${appt.trackingToken}`
+      : undefined;
     const msg = buildAppointmentWhatsappMessage(kind, appt, {
       pixKey: data?.settings.pixKey,
       etaMinutes: 15,
+      trackingUrl,
     });
     await dispatchWhatsapp({
       phone: appt.tutorPhone,
@@ -139,6 +145,17 @@ export function AgendaPage() {
       petId: appt.petId,
       appointmentId: appt.id,
     });
+  };
+
+  const handleCopyWaitingLink = async (appt: Appointment) => {
+    if (!appt.trackingToken) return;
+    const url = `${window.location.origin}/espera/${appt.trackingToken}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      notifyToast('Link da Sala de Espera copiado!');
+    } catch {
+      notifyToast(`Link da Sala de Espera: ${url}`);
+    }
   };
 
   const handleApplySuggestion = async (sug: SmartSuggestion) => {
@@ -325,18 +342,25 @@ export function AgendaPage() {
                         className="mission-card__identity"
                         onClick={() => openMissionDetail(appt.id)}
                       >
-                        <div
-                          className="pet-avatar"
-                          style={{ background: appt.petAvatarColor || '#125B8C' }}
-                        >
-                          {(appt.petName || 'P').slice(0, 1).toUpperCase()}
-                        </div>
+                        <PetAvatar
+                          name={appt.petName || 'Pet'}
+                          photoUrl={appt.petPhotoUrl}
+                          avatarColor={appt.petAvatarColor}
+                          avatarConfig={appt.petAvatarConfig}
+                          size={48}
+                        />
                         <div>
                           <div className="mission-card__title">
                             <span>{appt.petName}</span>
                             <span className="badge badge--neutral">{appt.petBreed}</span>
                             {appt.subscriptionId ? (
                               <span className="badge badge--club">Clube Pacote</span>
+                            ) : null}
+                            {(appt.unreadTutorMessages ?? 0) > 0 ? (
+                              <span className="unread-badge">
+                                <MessageCircle size={11} />
+                                {appt.unreadTutorMessages} recado(s)
+                              </span>
                             ) : null}
                           </div>
                           <div className="mission-card__sub">
@@ -361,7 +385,11 @@ export function AgendaPage() {
                               ? 'badge--amber'
                               : 'badge--primary'
                         }`}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
                       >
+                        {['embarque', 'checkin', 'banho', 'secagem'].includes(appt.status) ? (
+                          <span className="pulse-dot" aria-hidden="true" />
+                        ) : null}
                         {meta.shortLabel}
                       </span>
                     </div>
@@ -436,6 +464,18 @@ export function AgendaPage() {
                       </div>
 
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        {appt.trackingToken ? (
+                          <button
+                            type="button"
+                            className="btn btn--soft btn--sm"
+                            onClick={() => void handleCopyWaitingLink(appt)}
+                            title="Copiar link da Sala de Espera para o tutor"
+                          >
+                            <Copy size={14} />
+                            Sala Espera
+                          </button>
+                        ) : null}
+
                         <button
                           type="button"
                           className="btn btn--secondary btn--sm"

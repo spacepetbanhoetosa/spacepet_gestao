@@ -43,13 +43,16 @@ const COAT_TEXT: Record<Appointment['coatCondition'], string> = {
 export function buildAppointmentWhatsappMessage(
   kind: WhatsappTemplateKind,
   appt: Appointment,
-  opts?: { etaMinutes?: number; pixKey?: string }
+  opts?: { etaMinutes?: number; pixKey?: string; trackingUrl?: string }
 ): string {
   const tutor = (appt.tutorName || 'Tutor(a)').split(' ')[0];
   const pet = appt.petName || 'seu pet';
   const serviceList = appt.services.map((s) => s.name).join(' + ') || 'Banho Espacial';
   const perfume = PERFUME_LABELS[appt.perfumeLevel as PerfumeLevel]?.short || 'Clássico Space';
   const dateBr = appt.scheduledDate.split('-').reverse().join('/');
+  const trackingLine = opts?.trackingUrl
+    ? `\n\n📡 *Sala de Espera ao Vivo & Game SpacePet:*\nAcompanhe cada etapa de ${pet}, fale com a equipe e brinque no jogo com o avatar do seu pet:\n${opts.trackingUrl}`
+    : '';
 
   switch (kind) {
     case 'confirmacao': {
@@ -66,21 +69,21 @@ export function buildAppointmentWhatsappMessage(
         `A missão de cuidado de *${pet}* está confirmada:\n` +
         `📅 *Data:* ${dateBr} às *${appt.scheduledTime}*\n` +
         `🛁 *Serviços:* ${serviceList}\n` +
-        `🌸 *Perfume:* ${perfume}${taxiNote}\n\n` +
+        `🌸 *Perfume:* ${perfume}${taxiNote}${trackingLine}\n\n` +
         `Qualquer recomendação especial hoje é só responder por aqui!`
       );
     }
 
     case 'lembrete_24h':
       return (
-        `Oi, ${tutor}! 🌙 Passando para lembrar que amanhã (${dateBr}) às *${appt.scheduledTime}* temos horário reservado para *${pet}* na *SpacePet* (${serviceList}).\n\n` +
+        `Oi, ${tutor}! 🌙 Passando para lembrar que amanhã (${dateBr}) às *${appt.scheduledTime}* temos horário reservado para *${pet}* na *SpacePet* (${serviceList}).${trackingLine}\n\n` +
         `Está tudo certo para mantermos o embarque? Responda *SIM* para confirmar ou nos avise se precisar ajustar.`
       );
 
     case 'taxidog_saindo': {
       const eta = opts?.etaMinutes ? `em cerca de *${opts.etaMinutes} min*` : 'em instantes';
       return (
-        `🚐✨ Oi, ${tutor}! O *TaxiDog SpacePet* acabou de sair em rota para buscar ou entregar *${pet}* e chega aí ${eta}.\n\n` +
+        `🚐✨ Oi, ${tutor}! O *TaxiDog SpacePet* acabou de sair em rota para buscar ou entregar *${pet}* e chega aí ${eta}.${trackingLine}\n\n` +
         `Se puder já deixar a guia/coleira separada, agiliza um embarque bem tranquilo!`
       );
     }

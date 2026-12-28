@@ -16,6 +16,6 @@ export default defineConfig({
   },
   build: {
     target: 'esnext',
-    chunkSizeWarningLimit: 650,
+    chunkSizeWarningLimit: 850,
   },
 });

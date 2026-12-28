@@ -183,11 +183,36 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
       message_text TEXT NOT NULL,
       sent_at TEXT NOT NULL
     )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS appointment_messages (
+      id TEXT PRIMARY KEY,
+      appointment_id TEXT NOT NULL,
+      sender_role TEXT NOT NULL,
+      sender_name TEXT NOT NULL,
+      message_text TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS arcade_highscores (
+      id TEXT PRIMARY KEY,
+      pet_id TEXT,
+      pet_name TEXT NOT NULL,
+      pet_breed TEXT NOT NULL,
+      avatar_config_json TEXT NOT NULL DEFAULT '{}',
+      score INTEGER NOT NULL,
+      distance_m INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    )`),
   ]);
 
-  // Ensure new columns exist on databases created before migration 0002
-  const colRes = await db.prepare('PRAGMA table_info(shop_settings)').all<{ name: string }>();
+  // Ensure new columns exist on databases created before migrations 0002 & 0003
+  const [colRes, petColRes, apptColRes] = await Promise.all([
+    db.prepare('PRAGMA table_info(shop_settings)').all<{ name: string }>(),
+    db.prepare('PRAGMA table_info(pets)').all<{ name: string }>(),
+    db.prepare('PRAGMA table_info(appointments)').all<{ name: string }>(),
+  ]);
   const colNames = new Set((colRes.results || []).map((c) => c.name));
+  const petColNames = new Set((petColRes.results || []).map((c) => c.name));
+  const apptColNames = new Set((apptColRes.results || []).map((c) => c.name));
+
   const alterStmts: D1PreparedStatement[] = [];
   if (!colNames.has('ceo_name')) {
     alterStmts.push(
@@ -205,9 +230,27 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
   if (!colNames.has('pin_hash')) {
     alterStmts.push(db.prepare('ALTER TABLE shop_settings ADD COLUMN pin_hash TEXT'));
   }
+  if (!petColNames.has('avatar_config_json')) {
+    alterStmts.push(db.prepare('ALTER TABLE pets ADD COLUMN avatar_config_json TEXT'));
+  }
+  if (!apptColNames.has('tracking_token')) {
+    alterStmts.push(db.prepare('ALTER TABLE appointments ADD COLUMN tracking_token TEXT'));
+  }
   if (alterStmts.length > 0) {
     await db.batch(alterStmts);
   }
+
+  // Ensure indexes & backfill tracking tokens for any existing appointments
+  await db.batch([
+    db.prepare(
+      "UPDATE appointments SET tracking_token = 'sp-' || lower(hex(randomblob(6))) WHERE tracking_token IS NULL"
+    ),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_appointments_tracking ON appointments(tracking_token)'),
+    db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_appt_messages_appt ON appointment_messages(appointment_id, created_at)'
+    ),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_arcade_score ON arcade_highscores(score DESC)'),
+  ]);
 
   // Only seed demo records on a completely fresh database (never re-seed after demo data is cleared)
   const existingSettings = await db
@@ -358,37 +401,37 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
     ),
 
     // Astronaut Pets
-    db.prepare(`INSERT OR IGNORE INTO pets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(
+    db.prepare(`INSERT OR IGNORE INTO pets (id, tutor_id, name, species, breed, size, coat_type, weight_kg, birth_date, temperament, perfume_level, accessory_pref, special_care, health_alerts_json, blade_notes, favorite_groomer, ideal_frequency_days, solo_ride_required, avatar_color, photo_url, last_bath_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(
       'pet-luna', 'tut-1', 'Luna', 'cao', 'Shih Tzu', 'pequeno', 'longa', 5.3, '2023-04-12',
       'calmo', 2, 'laco', 'Algodão hidrofóbico bem vedado no ouvido direito; secador em temperatura morna.',
       JSON.stringify(['Ouvido sensível']), 'Tosa bebê com 1,5 cm no corpo e rostinho redondo', 'Bia', 7, 0, '#125B8C', ago7Days, nowIso
     ),
-    db.prepare(`INSERT OR IGNORE INTO pets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(
+    db.prepare(`INSERT OR IGNORE INTO pets (id, tutor_id, name, species, breed, size, coat_type, weight_kg, birth_date, temperament, perfume_level, accessory_pref, special_care, health_alerts_json, blade_notes, favorite_groomer, ideal_frequency_days, solo_ride_required, avatar_color, photo_url, last_bath_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(
       'pet-astro', 'tut-2', 'Astro', 'cao', 'Pug', 'pequeno', 'curta', 8.4, '2022-08-19',
       'brincalhao', 0, 'gravata', 'Limpar dobrinhas do focinho com loção neutra; NUNCA usar soprador forte no rosto.',
       JSON.stringify(['Alergia a perfume', 'Braquicefálico']), 'Sem lâmina', 'Lucas', 7, 0, '#D97706', ago7Days, nowIso
     ),
-    db.prepare(`INSERT OR IGNORE INTO pets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(
+    db.prepare(`INSERT OR IGNORE INTO pets (id, tutor_id, name, species, breed, size, coat_type, weight_kg, birth_date, temperament, perfume_level, accessory_pref, special_care, health_alerts_json, blade_notes, favorite_groomer, ideal_frequency_days, solo_ride_required, avatar_color, photo_url, last_bath_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(
       'pet-nebula', 'tut-5', 'Nébula', 'gato', 'Persa Calico', 'pequeno', 'longa', 4.1, '2024-01-25',
       'timido', 1, 'laco', 'Atendimento silencioso sem cães latindo na bancada ao lado; escovação suave.',
       JSON.stringify(['Sensível a ruído']), 'Higiênica delicada nas patinhas', 'Bia', 21, 0, '#059669', ago14Days, nowIso
     ),
-    db.prepare(`INSERT OR IGNORE INTO pets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(
+    db.prepare(`INSERT OR IGNORE INTO pets (id, tutor_id, name, species, breed, size, coat_type, weight_kg, birth_date, temperament, perfume_level, accessory_pref, special_care, health_alerts_json, blade_notes, favorite_groomer, ideal_frequency_days, solo_ride_required, avatar_color, photo_url, last_bath_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(
       'pet-milo', 'tut-3', 'Milo', 'cao', 'Spitz Alemão', 'pequeno', 'dupla', 4.6, '2023-11-03',
       'agitado', 3, 'bandana', 'Jamais passar máquina na subpelagem (risco de alopecia); somente tesoura e hidratação.',
       JSON.stringify(['Pelagem dupla — proibido máquina']), 'Contorno apenas na tesoura', 'Dani', 14, 0, '#2B9EC2', ago2Days, nowIso
     ),
-    db.prepare(`INSERT OR IGNORE INTO pets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(
+    db.prepare(`INSERT OR IGNORE INTO pets (id, tutor_id, name, species, breed, size, coat_type, weight_kg, birth_date, temperament, perfume_level, accessory_pref, special_care, health_alerts_json, blade_notes, favorite_groomer, ideal_frequency_days, solo_ride_required, avatar_color, photo_url, last_bath_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(
       'pet-thor', 'tut-4', 'Thor', 'cao', 'Golden Retriever', 'grande', 'dupla', 32.5, '2020-05-10',
       'reativo', 2, 'bandana', 'Idoso gentil com humanos, mas reativo com outros cães machos no carro — viagem solo no TaxiDog.',
       JSON.stringify(['Displasia leve — apoiar quadril', 'TaxiDog Solo']), 'Trimming de franjas e patas', 'Lucas', 14, 1, '#0E4870', ago14Days, nowIso
     ),
-    db.prepare(`INSERT OR IGNORE INTO pets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(
+    db.prepare(`INSERT OR IGNORE INTO pets (id, tutor_id, name, species, breed, size, coat_type, weight_kg, birth_date, temperament, perfume_level, accessory_pref, special_care, health_alerts_json, blade_notes, favorite_groomer, ideal_frequency_days, solo_ride_required, avatar_color, photo_url, last_bath_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(
       'pet-pipoca', 'tut-6', 'Pipoca', 'cao', 'Maltês', 'mini', 'longa', 3.4, '2024-06-14',
       'calmo', 2, 'laco', 'Pelagem fina embola atrás das orelhas; aplicar leave-in antes de secar.',
       JSON.stringify([]), 'Tosa japonesa nas patinhas', 'Dani', 14, 0, '#2563EB', ago22Days, nowIso
     ),
-    db.prepare(`INSERT OR IGNORE INTO pets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(
+    db.prepare(`INSERT OR IGNORE INTO pets (id, tutor_id, name, species, breed, size, coat_type, weight_kg, birth_date, temperament, perfume_level, accessory_pref, special_care, health_alerts_json, blade_notes, favorite_groomer, ideal_frequency_days, solo_ride_required, avatar_color, photo_url, last_bath_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(
       'pet-pandora', 'tut-1', 'Pandora', 'cao', 'Yorkshire Terrier', 'mini', 'longa', 2.9, '2022-02-09',
       'timido', 1, 'laco', 'Fica friorenta após o banho — manter roupinha/manta até embarcar.',
       JSON.stringify([]), 'Tosa higiênica + topete com elástico de silicone', 'Bia', 14, 0, '#0891B2', ago29Days, nowIso
@@ -412,7 +455,7 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
     ),
 
     // Today's Missions across flight board stages
-    db.prepare(`INSERT OR IGNORE INTO appointments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+    db.prepare(`INSERT OR IGNORE INTO appointments (id, pet_id, tutor_id, subscription_id, scheduled_date, scheduled_time, estimated_end_time, duration_minutes, status, groomer_name, perfume_level, accessory_applied, taxi_mode, taxi_fee_cents, pickup_window_start, pickup_window_end, services_json, total_cents, payment_status, payment_method, care_notes, report_card_notes, coat_condition, pet_mood, credit_consumed, checked_in_at, ready_at, completed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
       'apt-1', 'pet-luna', 'tut-1', 'sub-luna', today, '09:00', '10:30', 90,
       'pronto', 'Bia', 2, 'laco', 'leva_e_traz', 0, '08:15', '08:55',
       JSON.stringify([
@@ -424,7 +467,7 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
       'Ficou super cheirosa com laço estelar! Pelagem hidratada sem nenhum nó.',
       'otima', 'feliz', 1, `${today}T08:52:00Z`, `${today}T10:25:00Z`, null, nowIso
     ),
-    db.prepare(`INSERT OR IGNORE INTO appointments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+    db.prepare(`INSERT OR IGNORE INTO appointments (id, pet_id, tutor_id, subscription_id, scheduled_date, scheduled_time, estimated_end_time, duration_minutes, status, groomer_name, perfume_level, accessory_applied, taxi_mode, taxi_fee_cents, pickup_window_start, pickup_window_end, services_json, total_cents, payment_status, payment_method, care_notes, report_card_notes, coat_condition, pet_mood, credit_consumed, checked_in_at, ready_at, completed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
       'apt-2', 'pet-astro', 'tut-2', 'sub-astro', today, '09:30', '10:20', 50,
       'banho', 'Lucas', 0, 'gravata', 'leva_e_traz', 2200, '08:25', '09:15',
       JSON.stringify([
@@ -434,7 +477,7 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
       'ZERO PERFUME (alérgico). Limpar dobrinhas com solução neutra.',
       '', 'otima', 'feliz', 0, `${today}T09:18:00Z`, null, null, nowIso
     ),
-    db.prepare(`INSERT OR IGNORE INTO appointments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+    db.prepare(`INSERT OR IGNORE INTO appointments (id, pet_id, tutor_id, subscription_id, scheduled_date, scheduled_time, estimated_end_time, duration_minutes, status, groomer_name, perfume_level, accessory_applied, taxi_mode, taxi_fee_cents, pickup_window_start, pickup_window_end, services_json, total_cents, payment_status, payment_method, care_notes, report_card_notes, coat_condition, pet_mood, credit_consumed, checked_in_at, ready_at, completed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
       'apt-3', 'pet-milo', 'tut-3', null, today, '10:30', '12:00', 90,
       'secagem', 'Dani', 3, 'bandana', 'leva_e_traz', 2000, '08:35', '09:25',
       JSON.stringify([
@@ -446,7 +489,7 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
       'Spitz pelagem dupla — somente tesoura no contorno!',
       'Hidratação Argan aplicada; subpelo bem soltinho.', 'poucos_nos', 'agitado', 0, `${today}T10:15:00Z`, null, null, nowIso
     ),
-    db.prepare(`INSERT OR IGNORE INTO appointments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+    db.prepare(`INSERT OR IGNORE INTO appointments (id, pet_id, tutor_id, subscription_id, scheduled_date, scheduled_time, estimated_end_time, duration_minutes, status, groomer_name, perfume_level, accessory_applied, taxi_mode, taxi_fee_cents, pickup_window_start, pickup_window_end, services_json, total_cents, payment_status, payment_method, care_notes, report_card_notes, coat_condition, pet_mood, credit_consumed, checked_in_at, ready_at, completed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
       'apt-4', 'pet-thor', 'tut-4', null, today, '11:30', '13:15', 105,
       'embarque', 'Lucas', 2, 'bandana', 'buscar', 3000, '10:50', '11:25',
       JSON.stringify([
@@ -456,7 +499,7 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
       'Viagem SOLO no TaxiDog. Apoiar quadril ao subir na mesa hidráulica.',
       '', 'otima', 'tranquilo', 0, null, null, null, nowIso
     ),
-    db.prepare(`INSERT OR IGNORE INTO appointments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+    db.prepare(`INSERT OR IGNORE INTO appointments (id, pet_id, tutor_id, subscription_id, scheduled_date, scheduled_time, estimated_end_time, duration_minutes, status, groomer_name, perfume_level, accessory_applied, taxi_mode, taxi_fee_cents, pickup_window_start, pickup_window_end, services_json, total_cents, payment_status, payment_method, care_notes, report_card_notes, coat_condition, pet_mood, credit_consumed, checked_in_at, ready_at, completed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
       'apt-5', 'pet-nebula', 'tut-5', null, today, '14:00', '15:10', 70,
       'agendado', 'Bia', 1, 'laco', 'nenhum', 0, null, null,
       JSON.stringify([
@@ -466,7 +509,7 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
       'Gatinha Persa — reservar bancada silenciosa às 14h.',
       '', 'otima', 'tranquilo', 0, null, null, null, nowIso
     ),
-    db.prepare(`INSERT OR IGNORE INTO appointments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+    db.prepare(`INSERT OR IGNORE INTO appointments (id, pet_id, tutor_id, subscription_id, scheduled_date, scheduled_time, estimated_end_time, duration_minutes, status, groomer_name, perfume_level, accessory_applied, taxi_mode, taxi_fee_cents, pickup_window_start, pickup_window_end, services_json, total_cents, payment_status, payment_method, care_notes, report_card_notes, coat_condition, pet_mood, credit_consumed, checked_in_at, ready_at, completed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
       'apt-6', 'pet-pipoca', 'tut-6', null, today, '15:00', '16:45', 105,
       'agendado', 'Dani', 2, 'laco', 'leva_e_traz', 2600, '14:05', '14:50',
       JSON.stringify([
@@ -477,7 +520,7 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
       '', 'poucos_nos', 'tranquilo', 0, null, null, null, nowIso
     ),
     // Tomorrow scheduled mission
-    db.prepare(`INSERT OR IGNORE INTO appointments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+    db.prepare(`INSERT OR IGNORE INTO appointments (id, pet_id, tutor_id, subscription_id, scheduled_date, scheduled_time, estimated_end_time, duration_minutes, status, groomer_name, perfume_level, accessory_applied, taxi_mode, taxi_fee_cents, pickup_window_start, pickup_window_end, services_json, total_cents, payment_status, payment_method, care_notes, report_card_notes, coat_condition, pet_mood, credit_consumed, checked_in_at, ready_at, completed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
       'apt-7', 'pet-pandora', 'tut-1', null, tomorrow, '10:00', '11:10', 70,
       'agendado', 'Bia', 1, 'laco', 'leva_e_traz', 2200, '09:15', '09:50',
       JSON.stringify([
@@ -511,6 +554,12 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
       'fin-7', 'Afiação de Lâminas 10/7F & Tesouras Curvas', 9500, today, in3Days, 'Entregar ao afiador na quarta', nowIso
     ),
   ]);
+
+  await db
+    .prepare(
+      "UPDATE appointments SET tracking_token = 'sp-' || lower(hex(randomblob(6))) WHERE tracking_token IS NULL"
+    )
+    .run();
 
   initializedInIsolate = true;
 }
