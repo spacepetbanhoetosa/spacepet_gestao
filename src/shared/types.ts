@@ -219,6 +219,30 @@ export interface FinancialEntry {
   notes: string;
 }
 
+export interface FinanceAppointmentRecord {
+  id: string;
+  petId: string;
+  tutorId: string;
+  subscriptionId?: string | null;
+  scheduledDate: string; // YYYY-MM-DD
+  scheduledTime: string; // HH:mm
+  durationMinutes: number;
+  status: AppointmentStatus;
+  groomerName: string;
+  taxiMode: TaxiMode;
+  taxiFeeCents: number;
+  services: AppointmentServiceLine[];
+  totalCents: number;
+  paymentStatus: PaymentStatus;
+  paymentMethod: PaymentMethod;
+  petName?: string;
+  petBreed?: string;
+  petSize?: PetSize;
+  petSpecies?: PetSpecies;
+  tutorName?: string;
+  tutorPhone?: string;
+}
+
 export interface SmartSuggestion {
   id: string;
   kind:
