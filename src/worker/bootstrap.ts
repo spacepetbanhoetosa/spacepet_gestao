@@ -27,6 +27,7 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
     db.prepare(`CREATE TABLE IF NOT EXISTS shop_settings (
       id TEXT PRIMARY KEY,
       shop_name TEXT NOT NULL,
+      ceo_name TEXT NOT NULL DEFAULT 'Valéria Ladeira da Costa',
       base_address TEXT NOT NULL,
       base_lat REAL NOT NULL,
       base_lng REAL NOT NULL,
@@ -37,8 +38,11 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
       vehicle_wear_brl_per_km REAL NOT NULL DEFAULT 0.48,
       vehicle_max_capacity INTEGER NOT NULL DEFAULT 4,
       max_pet_minutes_onboard INTEGER NOT NULL DEFAULT 45,
-      groomers_json TEXT NOT NULL DEFAULT '["Bia","Lucas","Dani"]',
+      groomers_json TEXT NOT NULL DEFAULT '["Valéria","Bia","Lucas","Dani"]',
       cloud_whatsapp_enabled INTEGER NOT NULL DEFAULT 0,
+      demo_cleared INTEGER NOT NULL DEFAULT 0,
+      pin_salt TEXT,
+      pin_hash TEXT,
       updated_at TEXT NOT NULL
     )`),
     db.prepare(`CREATE TABLE IF NOT EXISTS tutors (
@@ -181,8 +185,36 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
     )`),
   ]);
 
-  const existingPets = await db.prepare('SELECT COUNT(*) AS cnt FROM pets').first<{ cnt: number }>();
-  if ((existingPets?.cnt ?? 0) > 0) {
+  // Ensure new columns exist on databases created before migration 0002
+  const colRes = await db.prepare('PRAGMA table_info(shop_settings)').all<{ name: string }>();
+  const colNames = new Set((colRes.results || []).map((c) => c.name));
+  const alterStmts: D1PreparedStatement[] = [];
+  if (!colNames.has('ceo_name')) {
+    alterStmts.push(
+      db.prepare("ALTER TABLE shop_settings ADD COLUMN ceo_name TEXT NOT NULL DEFAULT 'Valéria Ladeira da Costa'")
+    );
+  }
+  if (!colNames.has('demo_cleared')) {
+    alterStmts.push(
+      db.prepare('ALTER TABLE shop_settings ADD COLUMN demo_cleared INTEGER NOT NULL DEFAULT 0')
+    );
+  }
+  if (!colNames.has('pin_salt')) {
+    alterStmts.push(db.prepare('ALTER TABLE shop_settings ADD COLUMN pin_salt TEXT'));
+  }
+  if (!colNames.has('pin_hash')) {
+    alterStmts.push(db.prepare('ALTER TABLE shop_settings ADD COLUMN pin_hash TEXT'));
+  }
+  if (alterStmts.length > 0) {
+    await db.batch(alterStmts);
+  }
+
+  // Only seed demo records on a completely fresh database (never re-seed after demo data is cleared)
+  const existingSettings = await db
+    .prepare('SELECT id, demo_cleared FROM shop_settings WHERE id = ?')
+    .bind('default')
+    .first<{ id: string; demo_cleared?: number }>();
+  if (existingSettings) {
     initializedInIsolate = true;
     return;
   }
@@ -200,24 +232,27 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
   const nowIso = new Date().toISOString();
 
   await db.batch([
-    db.prepare(`INSERT OR REPLACE INTO shop_settings (
-      id, shop_name, base_address, base_lat, base_lng, pix_key, whatsapp_phone,
+    db.prepare(`INSERT OR IGNORE INTO shop_settings (
+      id, shop_name, ceo_name, base_address, base_lat, base_lng, pix_key, whatsapp_phone,
       fuel_price_brl, vehicle_km_per_liter, vehicle_wear_brl_per_km,
-      vehicle_max_capacity, max_pet_minutes_onboard, groomers_json, cloud_whatsapp_enabled, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+      vehicle_max_capacity, max_pet_minutes_onboard, groomers_json, cloud_whatsapp_enabled,
+      demo_cleared, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
       'default',
       'SpacePet Banho & Tosa',
+      'Valéria Ladeira da Costa',
       'Av. Barão de Tatuí, 680 - Jardim Vergueiro, Sorocaba - SP',
       -23.5062,
       -47.4608,
-      'pix@spacepetbanhoetosa.com.br',
-      '5515991880000',
+      '15997415680',
+      '5515997415680',
       6.19,
       10.5,
       0.48,
       4,
       45,
-      JSON.stringify(['Bia', 'Lucas', 'Dani']),
+      JSON.stringify(['Valéria', 'Bia', 'Lucas', 'Dani']),
+      0,
       0,
       nowIso
     ),

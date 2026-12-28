@@ -5,6 +5,11 @@ import { computeLiveAlerts, computeSmartSuggestions } from './insights';
 import { buildStopsFromAppointments, planDayRoutesWithStreetData } from './routingService';
 import { minutesToTime, parseTimeToMinutes } from '../shared/routeOptimizer';
 import { buildWaMeUrl } from '../shared/whatsapp';
+import {
+  normalizePhoneDigits,
+  resolveSorocabaCoords,
+  type ParsedImportRow,
+} from '../shared/bulkImport';
 import type {
   Appointment,
   AppointmentServiceLine,
@@ -33,6 +38,67 @@ type Variables = {
   authMode: 'cloudflare_access' | 'team_pin' | 'open_workspace';
 };
 
+async function hashPinWithSalt(pin: string, salt: string): Promise<string> {
+  const data = new TextEncoder().encode(`${salt}:${pin}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) {
+    diff |= ab[i] ^ bb[i];
+  }
+  return diff === 0;
+}
+
+async function evaluateTeamPin(
+  db: D1Database,
+  envPin: string | undefined,
+  providedPin: string | undefined
+): Promise<{
+  configured: boolean;
+  valid: boolean;
+  secretConfigured: boolean;
+  dbConfigured: boolean;
+}> {
+  const row = await db
+    .prepare('SELECT pin_salt, pin_hash FROM shop_settings WHERE id = ?')
+    .bind('default')
+    .first<{ pin_salt: string | null; pin_hash: string | null }>();
+
+  const secretConfigured = Boolean(envPin && envPin.trim().length > 0);
+  const dbConfigured = Boolean(row?.pin_salt && row?.pin_hash);
+  const configured = secretConfigured || dbConfigured;
+
+  if (!configured) {
+    return { configured: false, valid: true, secretConfigured, dbConfigured };
+  }
+
+  const candidate = (providedPin || '').trim();
+  if (!candidate) {
+    return { configured: true, valid: false, secretConfigured, dbConfigured };
+  }
+
+  let valid = false;
+  if (secretConfigured && constantTimeEqual(candidate, envPin!.trim())) {
+    valid = true;
+  }
+  if (!valid && dbConfigured && row?.pin_salt && row?.pin_hash) {
+    const candidateHash = await hashPinWithSalt(candidate, row.pin_salt);
+    if (constantTimeEqual(candidateHash, row.pin_hash)) {
+      valid = true;
+    }
+  }
+  return { configured: true, valid, secretConfigured, dbConfigured };
+}
+
 const app = new Hono<{ Bindings: WorkerBindings; Variables: Variables }>();
 
 // 1. Structured JSON Observability & DB Bootstrap Middleware
@@ -52,8 +118,19 @@ app.use('/api/*', async (c, next) => {
   );
 });
 
-// 2. Zero-Cost Security Middleware: Cloudflare Access JWT (when configured) or optional Team PIN
+// 2. Zero-Cost Security Middleware: Cloudflare Access JWT or Dual Team PIN (Secret / D1 hash)
 app.use('/api/*', async (c, next) => {
+  const path = c.req.path;
+  if (
+    path === '/api/auth/session' ||
+    path === '/api/auth/verify' ||
+    path.startsWith('/api/public/')
+  ) {
+    c.set('operatorEmail', 'public@spacepet');
+    c.set('authMode', 'open_workspace');
+    return next();
+  }
+
   const teamDomain = c.env.CF_ACCESS_TEAM_DOMAIN;
   const accessAud = c.env.CF_ACCESS_AUD;
 
@@ -74,10 +151,10 @@ app.use('/api/*', async (c, next) => {
     }
   }
 
-  if (c.env.TEAM_PIN && c.req.path !== '/api/auth/session') {
-    const pin = c.req.header('X-SpacePet-Pin');
-    if (pin !== c.env.TEAM_PIN) {
-      return c.json({ error: 'PIN da equipe SpacePet necessário.', requiresPin: true }, 401);
+  const pinStatus = await evaluateTeamPin(c.env.DB, c.env.TEAM_PIN, c.req.header('X-SpacePet-Pin'));
+  if (pinStatus.configured) {
+    if (!pinStatus.valid) {
+      return c.json({ error: 'PIN inválido ou necessário.', requiresPin: true }, 401);
     }
     c.set('operatorEmail', 'equipe@spacepet');
     c.set('authMode', 'team_pin');
@@ -90,26 +167,30 @@ app.use('/api/*', async (c, next) => {
 });
 
 // Helpers to map D1 rows -> Typed Domain Objects
-function mapSettings(row: Record<string, unknown> | null): ShopSettings {
+function mapSettings(row: Record<string, unknown> | null, envTeamPin?: string): ShopSettings {
   if (!row) {
     return {
       shopName: 'SpacePet Banho & Tosa',
+      ceoName: 'Valéria Ladeira da Costa',
       baseAddress: 'Av. Barão de Tatuí, 680 - Jardim Vergueiro, Sorocaba - SP',
       baseLat: -23.5062,
       baseLng: -47.4608,
-      pixKey: 'pix@spacepetbanhoetosa.com.br',
-      whatsappBusinessPhone: '5515991880000',
+      pixKey: '15997415680',
+      whatsappBusinessPhone: '5515997415680',
       fuelPriceBrl: 6.19,
       vehicleKmPerLiter: 10.5,
       vehicleWearBrlPerKm: 0.48,
       vehicleMaxCapacity: 4,
       maxPetMinutesOnboard: 45,
-      groomers: ['Bia', 'Lucas', 'Dani'],
+      groomers: ['Valéria', 'Bia', 'Lucas', 'Dani'],
       cloudWhatsappEnabled: false,
+      demoMode: true,
+      pinConfigured: Boolean(envTeamPin && envTeamPin.trim().length > 0),
     };
   }
   return {
     shopName: String(row.shop_name),
+    ceoName: String(row.ceo_name || 'Valéria Ladeira da Costa'),
     baseAddress: String(row.base_address),
     baseLat: Number(row.base_lat),
     baseLng: Number(row.base_lng),
@@ -120,8 +201,10 @@ function mapSettings(row: Record<string, unknown> | null): ShopSettings {
     vehicleWearBrlPerKm: Number(row.vehicle_wear_brl_per_km),
     vehicleMaxCapacity: Number(row.vehicle_max_capacity),
     maxPetMinutesOnboard: Number(row.max_pet_minutes_onboard),
-    groomers: safeJsonParse<string[]>(row.groomers_json, ['Bia', 'Lucas', 'Dani']),
+    groomers: safeJsonParse<string[]>(row.groomers_json, ['Valéria', 'Bia', 'Lucas', 'Dani']),
     cloudWhatsappEnabled: Boolean(row.cloud_whatsapp_enabled),
+    demoMode: !Boolean(row.demo_cleared),
+    pinConfigured: Boolean(row.pin_hash || (envTeamPin && envTeamPin.trim().length > 0)),
   };
 }
 
@@ -306,15 +389,19 @@ const APPOINTMENTS_JOIN_SQL = `
 `;
 
 // Auth status endpoint
-app.get('/api/auth/session', (c) => {
-  const requiresPin = Boolean(c.env.TEAM_PIN);
-  const pinProvided = c.req.header('X-SpacePet-Pin') === c.env.TEAM_PIN;
+app.get('/api/auth/session', async (c) => {
+  const pinStatus = await evaluateTeamPin(c.env.DB, c.env.TEAM_PIN, c.req.header('X-SpacePet-Pin'));
   return c.json({
-    authenticated: !requiresPin || pinProvided || Boolean(c.env.CF_ACCESS_TEAM_DOMAIN),
-    requiresPin,
+    authenticated:
+      Boolean(c.env.CF_ACCESS_TEAM_DOMAIN && c.env.CF_ACCESS_AUD) ||
+      !pinStatus.configured ||
+      pinStatus.valid,
+    requiresPin: pinStatus.configured,
+    pinConfigured: pinStatus.configured,
+    pinManagedBySecret: pinStatus.secretConfigured,
     authMode: c.env.CF_ACCESS_TEAM_DOMAIN
       ? 'cloudflare_access'
-      : requiresPin
+      : pinStatus.configured
         ? 'team_pin'
         : 'open_workspace',
     operator: c.get('operatorEmail') || 'equipe@spacepetbanhoetosa',
@@ -322,6 +409,348 @@ app.get('/api/auth/session', (c) => {
       c.env.WHATSAPP_CLOUD_TOKEN && c.env.WHATSAPP_PHONE_NUMBER_ID
     ),
   });
+});
+
+// Verify PIN without exposing workspace data
+app.post('/api/auth/verify', async (c) => {
+  const body = await c.req.json<{ pin?: string }>().catch(() => ({ pin: '' }));
+  const pinStatus = await evaluateTeamPin(c.env.DB, c.env.TEAM_PIN, body.pin);
+  if (!pinStatus.configured || pinStatus.valid) {
+    return c.json({ ok: true });
+  }
+  return c.json(
+    { ok: false, error: 'PIN incorreto. Confira com a Valéria ou equipe SpacePet.', requiresPin: true },
+    401
+  );
+});
+
+// Set, rotate, or clear D1-backed Team PIN (protected by middleware when PIN already exists)
+app.post('/api/auth/pin', async (c) => {
+  const body = await c.req.json<{ newPin?: string | null }>().catch(() => ({ newPin: null }));
+  const raw = typeof body.newPin === 'string' ? body.newPin.trim() : '';
+  const now = new Date().toISOString();
+
+  if (!raw) {
+    await c.env.DB.prepare(
+      "UPDATE shop_settings SET pin_salt = NULL, pin_hash = NULL, updated_at = ? WHERE id = 'default'"
+    )
+      .bind(now)
+      .run();
+    const secretStillActive = Boolean(c.env.TEAM_PIN && c.env.TEAM_PIN.trim().length > 0);
+    return c.json({
+      ok: true,
+      pinConfigured: secretStillActive,
+      secretStillActive,
+    });
+  }
+
+  if (raw.length < 4 || raw.length > 12) {
+    return c.json({ error: 'O PIN deve ter entre 4 e 12 caracteres.' }, 400);
+  }
+
+  const salt = crypto.randomUUID();
+  const hash = await hashPinWithSalt(raw, salt);
+  await c.env.DB.prepare(
+    "UPDATE shop_settings SET pin_salt = ?, pin_hash = ?, updated_at = ? WHERE id = 'default'"
+  )
+    .bind(salt, hash, now)
+    .run();
+
+  return c.json({
+    ok: true,
+    pinConfigured: true,
+    secretStillActive: Boolean(c.env.TEAM_PIN && c.env.TEAM_PIN.trim().length > 0),
+  });
+});
+
+// Public metadata & self-registration endpoints (strictly write-only + public shop info)
+app.get('/api/public/shop-info', async (c) => {
+  const [settingsRow, plansRes] = await Promise.all([
+    c.env.DB.prepare('SELECT * FROM shop_settings WHERE id = ?').bind('default').first(),
+    c.env.DB.prepare('SELECT * FROM package_plans ORDER BY price_cents ASC').all(),
+  ]);
+  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN);
+  const plans: PackagePlan[] = (plansRes.results || []).map((r) => ({
+    id: String(r.id),
+    name: String(r.name),
+    description: String(r.description),
+    includedBaths: Number(r.included_baths),
+    includedExtras: safeJsonParse<string[]>(r.included_extras_json, []),
+    includesTaxi: Boolean(r.includes_taxi),
+    validityDays: Number(r.validity_days),
+    priceCents: Number(r.price_cents),
+    savingsPercent: Number(r.savings_percent),
+    recurrenceDays: Number(r.recurrence_days),
+  }));
+
+  return c.json({
+    shopName: settings.shopName,
+    ceoName: settings.ceoName,
+    whatsappBusinessPhone: settings.whatsappBusinessPhone,
+    baseAddress: settings.baseAddress,
+    plans,
+  });
+});
+
+app.get('/api/public/cep/:cep', async (c) => {
+  const digits = (c.req.param('cep') || '').replace(/\D/g, '');
+  if (digits.length !== 8) {
+    return c.json({ error: 'CEP deve ter 8 dígitos.' }, 400);
+  }
+
+  try {
+    const viaRes = await fetch(`https://viacep.com.br/ws/${digits}/json/`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!viaRes.ok) {
+      return c.json({ error: 'Serviço ViaCEP indisponível no momento.' }, 502);
+    }
+    const via = (await viaRes.json()) as {
+      erro?: boolean;
+      logradouro?: string;
+      bairro?: string;
+      localidade?: string;
+      uf?: string;
+      cep?: string;
+    };
+    if (via.erro) {
+      return c.json({ error: 'CEP não encontrado.' }, 404);
+    }
+
+    const street = (via.logradouro || '').trim();
+    const rawNeighborhood = (via.bairro || '').trim();
+    const city = via.localidade
+      ? `${via.localidade}${via.uf ? ` - ${via.uf}` : ''}`
+      : 'Sorocaba - SP';
+
+    const fallbackCoords = resolveSorocabaCoords(rawNeighborhood, street);
+    let lat = fallbackCoords.lat;
+    let lng = fallbackCoords.lng;
+
+    // Try OpenStreetMap Nominatim for exact street pin when available
+    if (street) {
+      try {
+        const nomQuery = `${street}, ${rawNeighborhood}, ${city}, Brasil`;
+        const nomUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=br&q=${encodeURIComponent(nomQuery)}`;
+        const nomRes = await fetch(nomUrl, {
+          headers: {
+            'User-Agent': 'SpacePetGestao/1.0 (Sorocaba Grooming Management)',
+            'Accept-Language': 'pt-BR',
+          },
+        });
+        if (nomRes.ok) {
+          const hits = (await nomRes.json()) as Array<{ lat: string; lon: string }>;
+          if (hits[0]?.lat && hits[0]?.lon) {
+            lat = Number(hits[0].lat);
+            lng = Number(hits[0].lon);
+          }
+        }
+      } catch {
+        // Fallback already populated from Sorocaba neighborhood coords
+      }
+    }
+
+    return c.json({
+      cep: via.cep || `${digits.slice(0, 5)}-${digits.slice(5)}`,
+      street,
+      neighborhood: rawNeighborhood || fallbackCoords.neighborhoodLabel,
+      city,
+      lat,
+      lng,
+    });
+  } catch {
+    return c.json({ error: 'Não foi possível consultar o CEP agora.' }, 502);
+  }
+});
+
+app.post('/api/public/intake', async (c) => {
+  const body = await c.req.json<{
+    website?: string; // honeypot
+    tutorName: string;
+    tutorPhone: string;
+    tutorEmail?: string;
+    cep?: string;
+    neighborhood: string;
+    addressLine: string;
+    city?: string;
+    lat?: number;
+    lng?: number;
+    tutorNotes?: string;
+    interestedPlanName?: string;
+    wantsTaxiDog?: boolean;
+    pets: Array<{
+      name: string;
+      species?: Pet['species'];
+      breed?: string;
+      size?: Pet['size'];
+      coatType?: Pet['coatType'];
+      weightKg?: number;
+      temperament?: Pet['temperament'];
+      perfumeLevel?: Pet['perfumeLevel'];
+      accessoryPref?: Pet['accessoryPref'];
+      healthAlerts?: string[] | string;
+      specialCare?: string;
+      soloRideRequired?: boolean;
+    }>;
+  }>();
+
+  if (body.website && body.website.trim().length > 0) {
+    // Silent OK for bots caught by honeypot
+    return c.json({ ok: true, petNames: [], shopWhatsappUrl: '' });
+  }
+
+  const tutorName = (body.tutorName || '').trim();
+  const phoneDigits = normalizePhoneDigits(body.tutorPhone || '');
+  if (!tutorName || phoneDigits.length < 10) {
+    return c.json({ error: 'Informe seu nome completo e WhatsApp com DDD.' }, 400);
+  }
+  const incomingPets = (body.pets || []).filter((p) => p?.name && p.name.trim().length > 0).slice(0, 6);
+  if (incomingPets.length === 0) {
+    return c.json({ error: 'Cadastre pelo menos 1 pet.' }, 400);
+  }
+
+  const settingsRow = await c.env.DB.prepare('SELECT * FROM shop_settings WHERE id = ?')
+    .bind('default')
+    .first();
+  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN);
+  const defaultGroomer = settings.groomers[0] || 'Valéria';
+
+  const resolved = resolveSorocabaCoords(body.neighborhood, body.addressLine);
+  const lat = typeof body.lat === 'number' && Number.isFinite(body.lat) && body.lat !== 0 ? body.lat : resolved.lat;
+  const lng = typeof body.lng === 'number' && Number.isFinite(body.lng) && body.lng !== 0 ? body.lng : resolved.lng;
+
+  const extraNotes: string[] = [];
+  if (body.cep?.trim()) extraNotes.push(`CEP: ${body.cep.trim()}`);
+  if (body.wantsTaxiDog) extraNotes.push('Interesse em TaxiDog');
+  if (body.interestedPlanName?.trim()) extraNotes.push(`Interesse em pacote: ${body.interestedPlanName.trim()}`);
+  if (body.tutorNotes?.trim()) extraNotes.push(body.tutorNotes.trim());
+  const finalNotes = extraNotes.join(' · ');
+
+  const allTutorsRes = await c.env.DB.prepare('SELECT id, phone FROM tutors').all<{
+    id: string;
+    phone: string;
+  }>();
+  const tailKey = phoneDigits.slice(-10);
+  const matchedTutor = (allTutorsRes.results || []).find(
+    (t) => normalizePhoneDigits(t.phone).slice(-10) === tailKey
+  );
+
+  const now = new Date().toISOString();
+  const tutorId = matchedTutor?.id || `tut-${crypto.randomUUID().slice(0, 8)}`;
+  const batch: D1PreparedStatement[] = [];
+
+  if (matchedTutor) {
+    batch.push(
+      c.env.DB.prepare(
+        `UPDATE tutors
+         SET name = ?, phone = ?, email = COALESCE(?, email),
+             neighborhood = ?, address_line = ?, city = ?,
+             lat = ?, lng = ?,
+             notes = CASE WHEN ? != '' THEN ? ELSE notes END,
+             vip_tag = COALESCE(vip_tag, 'Auto-cadastro')
+         WHERE id = ?`
+      ).bind(
+        tutorName,
+        phoneDigits,
+        body.tutorEmail?.trim() || null,
+        body.neighborhood?.trim() || resolved.neighborhoodLabel,
+        body.addressLine?.trim() || `${resolved.neighborhoodLabel}, Sorocaba - SP`,
+        body.city?.trim() || 'Sorocaba - SP',
+        lat,
+        lng,
+        finalNotes,
+        finalNotes,
+        tutorId
+      )
+    );
+  } else {
+    batch.push(
+      c.env.DB.prepare(
+        `INSERT INTO tutors (
+          id, name, phone, email, neighborhood, address_line, city, lat, lng, notes, preferred_channel, vip_tag, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'whatsapp', 'Auto-cadastro', ?)`
+      ).bind(
+        tutorId,
+        tutorName,
+        phoneDigits,
+        body.tutorEmail?.trim() || null,
+        body.neighborhood?.trim() || resolved.neighborhoodLabel,
+        body.addressLine?.trim() || `${resolved.neighborhoodLabel}, Sorocaba - SP`,
+        body.city?.trim() || 'Sorocaba - SP',
+        lat,
+        lng,
+        finalNotes,
+        now
+      )
+    );
+  }
+
+  const palette = ['#125B8C', '#0E7490', '#059669', '#D97706', '#2563EB', '#0F766E'];
+  const petNames: string[] = [];
+
+  for (let i = 0; i < incomingPets.length; i++) {
+    const p = incomingPets[i];
+    const cleanName = p.name.trim();
+    petNames.push(cleanName);
+    const alerts = Array.isArray(p.healthAlerts)
+      ? p.healthAlerts.map((s) => s.trim()).filter(Boolean)
+      : typeof p.healthAlerts === 'string'
+        ? p.healthAlerts
+            .split(/[,;|]/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+
+    batch.push(
+      c.env.DB.prepare(
+        `INSERT INTO pets (
+          id, tutor_id, name, species, breed, size, coat_type, weight_kg, birth_date,
+          temperament, perfume_level, accessory_pref, special_care, health_alerts_json,
+          blade_notes, favorite_groomer, ideal_frequency_days, solo_ride_required,
+          avatar_color, photo_url, last_bath_date, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, '', ?, 14, ?, ?, NULL, NULL, ?)`
+      ).bind(
+        `pet-${crypto.randomUUID().slice(0, 8)}`,
+        tutorId,
+        cleanName,
+        p.species || 'cao',
+        p.breed?.trim() || 'SRD',
+        p.size || 'pequeno',
+        p.coatType || 'media',
+        Number(p.weightKg || 5),
+        p.temperament || 'calmo',
+        Number(p.perfumeLevel ?? 2),
+        p.accessoryPref || 'laco',
+        p.specialCare?.trim() || '',
+        JSON.stringify(alerts),
+        defaultGroomer,
+        p.soloRideRequired ? 1 : 0,
+        palette[i % palette.length],
+        now
+      )
+    );
+  }
+
+  await c.env.DB.batch(batch);
+
+  const summaryMsg =
+    `Olá, Valéria! ✨ Acabei de preencher o pré-cadastro SpacePet!\n\n` +
+    `• *Tutor(a):* ${tutorName}\n` +
+    `• *Pet(s):* ${petNames.join(', ')}\n` +
+    `• *Bairro:* ${body.neighborhood?.trim() || resolved.neighborhoodLabel}\n` +
+    `${body.wantsTaxiDog ? '• *TaxiDog:* Tenho interesse no leva & traz\n' : ''}` +
+    `${body.interestedPlanName?.trim() ? `• *Pacote:* ${body.interestedPlanName.trim()}\n` : ''}` +
+    `\nPodemos combinar o próximo horário?`;
+
+  return c.json(
+    {
+      ok: true,
+      tutorId,
+      petNames,
+      shopWhatsappUrl: buildWaMeUrl(settings.whatsappBusinessPhone, summaryMsg),
+    },
+    201
+  );
 });
 
 // Unified Bootstrap Payload (zero waterfalls!)
@@ -379,7 +808,7 @@ app.get('/api/bootstrap', async (c) => {
     c.env.DB.prepare('SELECT * FROM financial_entries ORDER BY entry_date DESC, created_at DESC LIMIT 120').all(),
   ]);
 
-  const settings = mapSettings(settingsRow as Record<string, unknown> | null);
+  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN);
   const catalog: ServiceCatalogItem[] = (catalogRes.results || []).map((r) => ({
     id: String(r.id),
     code: String(r.code),
@@ -1273,7 +1702,7 @@ app.post('/api/routes/optimize', async (c) => {
       .all(),
   ]);
 
-  const settings = mapSettings(settingsRow as Record<string, unknown> | null);
+  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN);
   const appointments = (apptsRes.results || []).map((r) =>
     mapAppointment(r as Record<string, unknown>)
   );
@@ -1427,6 +1856,7 @@ app.put('/api/settings', async (c) => {
   await c.env.DB.prepare(
     `UPDATE shop_settings
      SET shop_name = COALESCE(?, shop_name),
+         ceo_name = COALESCE(?, ceo_name),
          base_address = COALESCE(?, base_address),
          base_lat = COALESCE(?, base_lat),
          base_lng = COALESCE(?, base_lng),
@@ -1443,6 +1873,7 @@ app.put('/api/settings', async (c) => {
   )
     .bind(
       body.shopName ?? null,
+      body.ceoName ?? null,
       body.baseAddress ?? null,
       body.baseLat != null ? Number(body.baseLat) : null,
       body.baseLng != null ? Number(body.baseLng) : null,
@@ -1461,7 +1892,329 @@ app.put('/api/settings', async (c) => {
   const row = await c.env.DB.prepare('SELECT * FROM shop_settings WHERE id = ?')
     .bind('default')
     .first();
-  return c.json({ settings: mapSettings(row as Record<string, unknown> | null) });
+  return c.json({ settings: mapSettings(row as Record<string, unknown> | null, c.env.TEAM_PIN) });
+});
+
+// Batch Onboarding Import (deduplicates tutors by normalized phone digits)
+app.post('/api/onboarding/import-batch', async (c) => {
+  const body = await c.req.json<{ rows: ParsedImportRow[] }>();
+  const rows = (body.rows || []).filter((r) => r && (r.tutorName || r.petName)).slice(0, 300);
+  if (rows.length === 0) {
+    return c.json({ error: 'Nenhuma linha válida para importar.' }, 400);
+  }
+
+  const [settingsRow, existingTutorsRes] = await Promise.all([
+    c.env.DB.prepare('SELECT * FROM shop_settings WHERE id = ?').bind('default').first(),
+    c.env.DB.prepare('SELECT id, name, phone FROM tutors').all<{
+      id: string;
+      name: string;
+      phone: string;
+    }>(),
+  ]);
+  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN);
+  const defaultGroomer = settings.groomers[0] || 'Valéria';
+
+  const tutorByPhone = new Map<string, string>();
+  const tutorByName = new Map<string, string>();
+  for (const t of existingTutorsRes.results || []) {
+    const digits = normalizePhoneDigits(t.phone);
+    if (digits.length >= 10) tutorByPhone.set(digits.slice(-10), t.id);
+    if (t.name) tutorByName.set(t.name.trim().toLowerCase(), t.id);
+  }
+
+  const stmts: D1PreparedStatement[] = [];
+  let tutorsCreated = 0;
+  let tutorsMerged = 0;
+  let petsCreated = 0;
+  const now = new Date().toISOString();
+  const palette = ['#125B8C', '#0E7490', '#059669', '#D97706', '#2563EB', '#0F766E'];
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const cleanTutorName = (r.tutorName || 'Cliente SpacePet').trim();
+    const cleanPhone = normalizePhoneDigits(r.tutorPhone || '');
+    const phoneKey = cleanPhone.length >= 10 ? cleanPhone.slice(-10) : '';
+    const nameKey = cleanTutorName.toLowerCase();
+
+    let tutorId = (phoneKey && tutorByPhone.get(phoneKey)) || (!phoneKey ? tutorByName.get(nameKey) : undefined);
+
+    if (tutorId) {
+      tutorsMerged++;
+    } else {
+      tutorId = `tut-${crypto.randomUUID().slice(0, 8)}`;
+      tutorsCreated++;
+      if (phoneKey) tutorByPhone.set(phoneKey, tutorId);
+      tutorByName.set(nameKey, tutorId);
+
+      const resolved =
+        r.lat && r.lng && Number.isFinite(r.lat) && Number.isFinite(r.lng)
+          ? { neighborhoodLabel: r.neighborhood || 'Centro', lat: r.lat, lng: r.lng }
+          : resolveSorocabaCoords(r.neighborhood, r.addressLine);
+
+      stmts.push(
+        c.env.DB.prepare(
+          `INSERT INTO tutors (
+            id, name, phone, email, neighborhood, address_line, city, lat, lng, notes, preferred_channel, vip_tag, created_at
+          ) VALUES (?, ?, ?, NULL, ?, ?, 'Sorocaba - SP', ?, ?, ?, 'whatsapp', 'Importado', ?)`
+        ).bind(
+          tutorId,
+          cleanTutorName,
+          cleanPhone || '',
+          r.neighborhood?.trim() || resolved.neighborhoodLabel,
+          r.addressLine?.trim() || `${resolved.neighborhoodLabel}, Sorocaba - SP`,
+          resolved.lat,
+          resolved.lng,
+          r.tutorNotes?.trim() || '',
+          now
+        )
+      );
+    }
+
+    const alerts = Array.isArray(r.healthAlerts) ? r.healthAlerts.filter(Boolean) : [];
+    stmts.push(
+      c.env.DB.prepare(
+        `INSERT INTO pets (
+          id, tutor_id, name, species, breed, size, coat_type, weight_kg, birth_date,
+          temperament, perfume_level, accessory_pref, special_care, health_alerts_json,
+          blade_notes, favorite_groomer, ideal_frequency_days, solo_ride_required,
+          avatar_color, photo_url, last_bath_date, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`
+      ).bind(
+        `pet-${crypto.randomUUID().slice(0, 8)}`,
+        tutorId,
+        (r.petName || 'Pet').trim(),
+        r.species || 'cao',
+        (r.breed || 'SRD').trim(),
+        r.size || 'pequeno',
+        r.coatType || 'media',
+        Number(r.weightKg || 6),
+        r.temperament || 'calmo',
+        Number(r.perfumeLevel ?? 2),
+        r.accessoryPref || 'laco',
+        (r.specialCare || '').trim(),
+        JSON.stringify(alerts),
+        (r.bladeNotes || '').trim(),
+        defaultGroomer,
+        Number(r.idealFrequencyDays || 14),
+        r.soloRideRequired ? 1 : 0,
+        palette[i % palette.length],
+        now
+      )
+    );
+    petsCreated++;
+  }
+
+  // Execute in safe D1 batch chunks
+  for (let i = 0; i < stmts.length; i += 40) {
+    await c.env.DB.batch(stmts.slice(i, i + 40));
+  }
+
+  return c.json({ ok: true, tutorsCreated, tutorsMerged, petsCreated }, 201);
+});
+
+// Clear demo data and enter Real Operation Mode
+app.post('/api/admin/clear-demo', async (c) => {
+  const body = await c.req
+    .json<{ keepCatalogAndPlans?: boolean; keepOnlyValeriaGroomer?: boolean }>()
+    .catch(() => ({ keepCatalogAndPlans: true, keepOnlyValeriaGroomer: false }));
+
+  const keepCatalog = body.keepCatalogAndPlans !== false;
+  const now = new Date().toISOString();
+
+  const stmts: D1PreparedStatement[] = [
+    c.env.DB.prepare('DELETE FROM whatsapp_logs'),
+    c.env.DB.prepare('DELETE FROM financial_entries'),
+    c.env.DB.prepare('DELETE FROM appointments'),
+    c.env.DB.prepare('DELETE FROM subscriptions'),
+    c.env.DB.prepare('DELETE FROM pets'),
+    c.env.DB.prepare('DELETE FROM tutors'),
+  ];
+  if (!keepCatalog) {
+    stmts.push(c.env.DB.prepare('DELETE FROM package_plans'));
+    stmts.push(c.env.DB.prepare('DELETE FROM service_catalog'));
+  }
+  if (body.keepOnlyValeriaGroomer) {
+    stmts.push(
+      c.env.DB.prepare(
+        "UPDATE shop_settings SET demo_cleared = 1, groomers_json = ?, updated_at = ? WHERE id = 'default'"
+      ).bind(JSON.stringify(['Valéria']), now)
+    );
+  } else {
+    stmts.push(
+      c.env.DB.prepare(
+        "UPDATE shop_settings SET demo_cleared = 1, updated_at = ? WHERE id = 'default'"
+      ).bind(now)
+    );
+  }
+
+  await c.env.DB.batch(stmts);
+  return c.json({ ok: true, demoMode: false, keptCatalogAndPlans: keepCatalog });
+});
+
+// Export full JSON backup (never exports PIN salt/hash)
+app.get('/api/admin/export-backup', async (c) => {
+  const [settingsRow, tutors, pets, catalog, plans, subscriptions, appointments, finance, waLogs] =
+    await Promise.all([
+      c.env.DB.prepare(
+        `SELECT id, shop_name, ceo_name, base_address, base_lat, base_lng, pix_key, whatsapp_phone,
+                fuel_price_brl, vehicle_km_per_liter, vehicle_wear_brl_per_km, vehicle_max_capacity,
+                max_pet_minutes_onboard, groomers_json, cloud_whatsapp_enabled, demo_cleared, updated_at
+         FROM shop_settings WHERE id = 'default'`
+      ).first(),
+      c.env.DB.prepare('SELECT * FROM tutors ORDER BY name ASC').all(),
+      c.env.DB.prepare('SELECT * FROM pets ORDER BY name ASC').all(),
+      c.env.DB.prepare('SELECT * FROM service_catalog ORDER BY base_price_cents ASC').all(),
+      c.env.DB.prepare('SELECT * FROM package_plans ORDER BY price_cents ASC').all(),
+      c.env.DB.prepare('SELECT * FROM subscriptions ORDER BY due_date ASC').all(),
+      c.env.DB.prepare('SELECT * FROM appointments ORDER BY scheduled_date DESC, scheduled_time ASC').all(),
+      c.env.DB.prepare('SELECT * FROM financial_entries ORDER BY entry_date DESC').all(),
+      c.env.DB.prepare('SELECT * FROM whatsapp_logs ORDER BY sent_at DESC').all(),
+    ]);
+
+  return c.json({
+    exportedAt: new Date().toISOString(),
+    app: 'SpacePet Banho & Tosa',
+    settings: settingsRow,
+    tutors: tutors.results || [],
+    pets: pets.results || [],
+    serviceCatalog: catalog.results || [],
+    packagePlans: plans.results || [],
+    subscriptions: subscriptions.results || [],
+    appointments: appointments.results || [],
+    financialEntries: finance.results || [],
+    whatsappLogs: waLogs.results || [],
+  });
+});
+
+// Package Plans CRUD
+app.post('/api/plans', async (c) => {
+  const body = await c.req.json<Partial<PackagePlan>>();
+  if (!body.name || body.priceCents == null) {
+    return c.json({ error: 'Nome e preço do plano são obrigatórios.' }, 400);
+  }
+  const id = body.id || `plan-${crypto.randomUUID().slice(0, 8)}`;
+  await c.env.DB.prepare(
+    `INSERT INTO package_plans (
+      id, name, description, included_baths, included_extras_json, includes_taxi,
+      validity_days, price_cents, savings_percent, recurrence_days
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      id,
+      body.name.trim(),
+      (body.description || '').trim(),
+      Math.max(1, Number(body.includedBaths || 4)),
+      JSON.stringify(body.includedExtras || []),
+      body.includesTaxi ? 1 : 0,
+      Math.max(7, Number(body.validityDays || 35)),
+      Math.max(0, Math.round(Number(body.priceCents))),
+      Math.max(0, Number(body.savingsPercent || 0)),
+      Math.max(1, Number(body.recurrenceDays || 7))
+    )
+    .run();
+
+  return c.json({ ok: true, id }, 201);
+});
+
+app.put('/api/plans/:id', async (c) => {
+  const id = c.req.param('id');
+  const body = await c.req.json<Partial<PackagePlan>>();
+  await c.env.DB.prepare(
+    `UPDATE package_plans
+     SET name = COALESCE(?, name),
+         description = COALESCE(?, description),
+         included_baths = COALESCE(?, included_baths),
+         included_extras_json = COALESCE(?, included_extras_json),
+         includes_taxi = COALESCE(?, includes_taxi),
+         validity_days = COALESCE(?, validity_days),
+         price_cents = COALESCE(?, price_cents),
+         savings_percent = COALESCE(?, savings_percent),
+         recurrence_days = COALESCE(?, recurrence_days)
+     WHERE id = ?`
+  )
+    .bind(
+      body.name ?? null,
+      body.description ?? null,
+      body.includedBaths != null ? Number(body.includedBaths) : null,
+      body.includedExtras ? JSON.stringify(body.includedExtras) : null,
+      body.includesTaxi != null ? (body.includesTaxi ? 1 : 0) : null,
+      body.validityDays != null ? Number(body.validityDays) : null,
+      body.priceCents != null ? Math.round(Number(body.priceCents)) : null,
+      body.savingsPercent != null ? Number(body.savingsPercent) : null,
+      body.recurrenceDays != null ? Number(body.recurrenceDays) : null,
+      id
+    )
+    .run();
+  return c.json({ ok: true });
+});
+
+app.delete('/api/plans/:id', async (c) => {
+  const id = c.req.param('id');
+  await c.env.DB.prepare('DELETE FROM package_plans WHERE id = ?').bind(id).run();
+  return c.json({ ok: true });
+});
+
+// Service Catalog CRUD
+app.post('/api/catalog', async (c) => {
+  const body = await c.req.json<Partial<ServiceCatalogItem>>();
+  if (!body.name || body.basePriceCents == null) {
+    return c.json({ error: 'Nome e preço do serviço são obrigatórios.' }, 400);
+  }
+  const id = body.id || `srv-${crypto.randomUUID().slice(0, 8)}`;
+  const code =
+    (body.code || body.name)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_|_$/g, '') || `SRV_${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
+
+  await c.env.DB.prepare(
+    `INSERT INTO service_catalog (id, code, name, category, base_price_cents, duration_minutes, description, active)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1)`
+  )
+    .bind(
+      id,
+      `${code}_${crypto.randomUUID().slice(0, 4).toUpperCase()}`,
+      body.name.trim(),
+      body.category || 'banho',
+      Math.max(0, Math.round(Number(body.basePriceCents))),
+      Math.max(10, Number(body.durationMinutes || 50)),
+      (body.description || '').trim()
+    )
+    .run();
+
+  return c.json({ ok: true, id }, 201);
+});
+
+app.put('/api/catalog/:id', async (c) => {
+  const id = c.req.param('id');
+  const body = await c.req.json<Partial<ServiceCatalogItem>>();
+  await c.env.DB.prepare(
+    `UPDATE service_catalog
+     SET name = COALESCE(?, name),
+         category = COALESCE(?, category),
+         base_price_cents = COALESCE(?, base_price_cents),
+         duration_minutes = COALESCE(?, duration_minutes),
+         description = COALESCE(?, description)
+     WHERE id = ?`
+  )
+    .bind(
+      body.name ?? null,
+      body.category ?? null,
+      body.basePriceCents != null ? Math.round(Number(body.basePriceCents)) : null,
+      body.durationMinutes != null ? Number(body.durationMinutes) : null,
+      body.description ?? null,
+      id
+    )
+    .run();
+  return c.json({ ok: true });
+});
+
+app.delete('/api/catalog/:id', async (c) => {
+  const id = c.req.param('id');
+  await c.env.DB.prepare('DELETE FROM service_catalog WHERE id = ?').bind(id).run();
+  return c.json({ ok: true });
 });
 
 export default {

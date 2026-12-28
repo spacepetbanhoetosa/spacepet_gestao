@@ -4,6 +4,7 @@ import {
   Bell,
   CalendarHeart,
   Download,
+  Lock,
   Moon,
   Plus,
   Route as RouteIcon,
@@ -43,7 +44,10 @@ export function AppShell() {
     theme,
     cycleTheme,
     notifyToast,
+    lockStation,
   } = useWorkspace();
+
+  const pinConfigured = Boolean(data?.settings.pinConfigured);
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -175,6 +179,17 @@ export function AppShell() {
               Instalar App Android
             </button>
           ) : null}
+          {pinConfigured ? (
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              style={{ width: '100%', color: '#bdd1ee', justifyContent: 'flex-start' }}
+              onClick={lockStation}
+            >
+              <Lock size={15} />
+              Bloquear Estação
+            </button>
+          ) : null}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span
               className={`status-dot ${isOnline ? 'status-dot--online' : 'status-dot--offline'}`}
@@ -274,6 +289,19 @@ export function AppShell() {
             >
               {theme === 'dark' ? <Moon size={18} /> : <Sun size={18} />}
             </button>
+
+            {pinConfigured ? (
+              <button
+                type="button"
+                id="btn-lock-station"
+                className="icon-btn"
+                aria-label="Bloquear estação com PIN"
+                title="Bloquear Estação"
+                onClick={lockStation}
+              >
+                <Lock size={18} />
+              </button>
+            ) : null}
 
             <button
               type="button"

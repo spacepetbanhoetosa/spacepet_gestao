@@ -224,6 +224,7 @@ export interface LiveAlert {
 
 export interface ShopSettings {
   shopName: string;
+  ceoName: string;
   baseAddress: string;
   baseLat: number;
   baseLng: number;
@@ -236,6 +237,8 @@ export interface ShopSettings {
   maxPetMinutesOnboard: number;
   groomers: string[];
   cloudWhatsappEnabled: boolean;
+  demoMode: boolean;
+  pinConfigured: boolean;
 }
 
 export type RouteStopKind = 'pickup' | 'dropoff';
