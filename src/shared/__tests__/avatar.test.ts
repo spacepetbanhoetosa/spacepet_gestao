@@ -4,8 +4,11 @@ import {
   COAT_PALETTE,
   DEFAULT_AVATAR_CONFIG,
   PATTERN_OPTIONS,
+  POPULAR_PET_NAMES,
   SILHOUETTE_OPTIONS,
   defaultAvatarFromPet,
+  isDefaultRosterName,
+  normalizeHeroPetName,
   sanitizeAvatarConfig,
 } from '../avatar';
 
@@ -72,11 +75,36 @@ describe('pet avatar engine', () => {
     expect(cockatiel.power).toBe('comet_dash');
   });
 
+  it('exposes charismatic hero roster names, callsigns, and normalizes legacy names safely', () => {
+    expect(AVATAR_PRESETS).toHaveLength(8);
+    expect(POPULAR_PET_NAMES.length).toBeGreaterThanOrEqual(10);
+
+    for (const sil of SILHOUETTE_OPTIONS) {
+      expect(sil.heroName.length).toBeGreaterThan(1);
+      expect(sil.callsign.length).toBeGreaterThan(3);
+    }
+
+    for (const preset of AVATAR_PRESETS) {
+      expect(preset.name.toLowerCase()).not.toContain('astronauta');
+      expect(preset.callsign.length).toBeGreaterThan(3);
+      expect(preset.breedLabel.length).toBeGreaterThan(2);
+    }
+
+    expect(normalizeHeroPetName('', 'dog_floppy')).toBe('Bento');
+    expect(normalizeHeroPetName('Seu Pet', 'cockatiel')).toBe('Kiwi');
+    expect(normalizeHeroPetName('Calopsita Estelar', 'cockatiel')).toBe('Kiwi');
+    expect(normalizeHeroPetName('Salsicha Turbo', 'dog_dachshund')).toBe('Paçoca');
+    expect(normalizeHeroPetName('Bolota', 'dog_pug')).toBe('Bolota');
+
+    expect(isDefaultRosterName('Calopsita Estelar')).toBe(true);
+    expect(isDefaultRosterName('Kiwi')).toBe(true);
+    expect(isDefaultRosterName('Bolota')).toBe(false);
+  });
+
   it('accepts all 10 silhouettes, 6 patterns, and 12 coat colors in sanitizeAvatarConfig', () => {
     expect(SILHOUETTE_OPTIONS).toHaveLength(10);
     expect(PATTERN_OPTIONS).toHaveLength(6);
     expect(COAT_PALETTE).toHaveLength(12);
-    expect(AVATAR_PRESETS).toHaveLength(6);
 
     for (const s of SILHOUETTE_OPTIONS) {
       for (const p of PATTERN_OPTIONS) {

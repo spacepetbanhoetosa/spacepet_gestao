@@ -25,9 +25,13 @@ import {
 import {
   AVATAR_PRESETS,
   DEFAULT_AVATAR_CONFIG,
+  POPULAR_PET_NAMES,
   POWER_OPTIONS,
   SILHOUETTE_OPTIONS,
+  isDefaultRosterName,
+  normalizeHeroPetName,
   sanitizeAvatarConfig,
+  type AvatarPreset,
   type PetAvatarConfig,
 } from '../../shared/avatar';
 import { buildWaMeUrl } from '../../shared/whatsapp';
@@ -148,9 +152,11 @@ export function WaitingRoomPage() {
   });
   const [heroPetName, setHeroPetName] = useState(() => {
     try {
-      return localStorage.getItem('spacepet_hero_pet_name') || 'Seu Pet';
+      const savedAvatar = localStorage.getItem('spacepet_custom_avatar');
+      const parsed = savedAvatar ? sanitizeAvatarConfig(JSON.parse(savedAvatar), DEFAULT_AVATAR_CONFIG) : DEFAULT_AVATAR_CONFIG;
+      return normalizeHeroPetName(localStorage.getItem('spacepet_hero_pet_name'), parsed.silhouette);
     } catch {
-      return 'Seu Pet';
+      return normalizeHeroPetName('', DEFAULT_AVATAR_CONFIG.silhouette);
     }
   });
   const [savingAvatar, setSavingAvatar] = useState(false);
@@ -472,6 +478,7 @@ export function WaitingRoomPage() {
             SILHOUETTE_OPTIONS.find((s) => s.id === avatarConfig.silhouette) || SILHOUETTE_OPTIONS[0];
           const activePow =
             POWER_OPTIONS.find((p) => p.id === avatarConfig.power) || POWER_OPTIONS[0];
+          const displayName = payload?.pet.name || heroPetName;
           return (
             <section className="hero-mascot-strip" aria-label="Mascote ativo">
               <div className="hero-mascot-strip__info">
@@ -479,23 +486,28 @@ export function WaitingRoomPage() {
                   <PetAvatarSvg config={avatarConfig} size={46} animated motionMode="run" />
                 </div>
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: '0.92rem', fontWeight: 800, color: '#fff' }}>
-                    {payload?.pet.name || heroPetName} · {activeSil.emoji} {activeSil.label}
+                  <div style={{ fontSize: '0.94rem', fontWeight: 900, color: '#fff', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span>{displayName}</span>
+                    <span className="hero-callsign-pill">{activeSil.callsign}</span>
                   </div>
                   <div style={{ fontSize: '0.76rem', color: '#bae6fd' }}>
-                    Poder: <strong>{activePow.label}</strong>
+                    {activeSil.emoji} {activeSil.label} · Poder: <strong>{activePow.label}</strong>
                   </div>
                 </div>
               </div>
 
               <div className="hero-mascot-strip__chips">
                 {!payload ? (
-                  AVATAR_PRESETS.map((preset) => (
+                  AVATAR_PRESETS.slice(0, 6).map((preset) => (
                     <button
                       key={preset.id}
                       type="button"
-                      className="avatar-preset-chip"
-                      title={`Testar ${preset.name}`}
+                      className={`avatar-preset-chip ${
+                        avatarConfig.silhouette === preset.config.silhouette && displayName === preset.name
+                          ? 'avatar-preset-chip--active'
+                          : ''
+                      }`}
+                      title={`${preset.name} — ${preset.callsign} (${preset.breedLabel})`}
                       onClick={() => {
                         setAvatarConfig({ ...preset.config });
                         setHeroPetName(preset.name);
@@ -508,7 +520,8 @@ export function WaitingRoomPage() {
                       }}
                     >
                       <span aria-hidden="true">{preset.emoji}</span>
-                      <span>{preset.breedLabel}</span>
+                      <span>{preset.name}</span>
+                      <small style={{ opacity: 0.78 }}>{preset.breedLabel}</small>
                     </button>
                   ))
                 ) : (
@@ -805,7 +818,7 @@ export function WaitingRoomPage() {
         {activeTab === 'avatar' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {!payload ? (
-              <div className="surface-card">
+              <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <label className="field">
                   <span className="field__label">Nome do seu Pet Herói</span>
                   <input
@@ -813,16 +826,70 @@ export function WaitingRoomPage() {
                     className="input"
                     value={heroPetName}
                     maxLength={28}
-                    onChange={(e) => setHeroPetName(e.target.value)}
-                    placeholder="Ex.: Luna, Thor, Mel..."
+                    onChange={(e) => {
+                      setHeroPetName(e.target.value);
+                      try {
+                        localStorage.setItem('spacepet_hero_pet_name', e.target.value);
+                      } catch {
+                        // ignore storage errors
+                      }
+                    }}
+                    placeholder="Ex.: Bento, Amora, Paçoca, Kiwi..."
                   />
                 </label>
+                <div className="name-chip-row" aria-label="Sugestões rápidas de nomes">
+                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--ink-muted)' }}>
+                    Sugestões:
+                  </span>
+                  {POPULAR_PET_NAMES.map((suggested) => (
+                    <button
+                      key={suggested}
+                      type="button"
+                      className={`name-chip ${heroPetName === suggested ? 'name-chip--active' : ''}`}
+                      onClick={() => {
+                        setHeroPetName(suggested);
+                        try {
+                          localStorage.setItem('spacepet_hero_pet_name', suggested);
+                        } catch {
+                          // ignore storage errors
+                        }
+                      }}
+                    >
+                      {suggested}
+                    </button>
+                  ))}
+                </div>
               </div>
             ) : null}
             <PetAvatarStudio
               petName={payload?.pet.name || heroPetName}
               value={avatarConfig}
-              onChange={setAvatarConfig}
+              onChange={(next) => {
+                if (!payload && next.silhouette !== avatarConfig.silhouette && isDefaultRosterName(heroPetName)) {
+                  const nextSil = SILHOUETTE_OPTIONS.find((s) => s.id === next.silhouette);
+                  if (nextSil) {
+                    setHeroPetName(nextSil.heroName);
+                    try {
+                      localStorage.setItem('spacepet_hero_pet_name', nextSil.heroName);
+                    } catch {
+                      // ignore storage errors
+                    }
+                  }
+                }
+                setAvatarConfig(next);
+              }}
+              onSelectPreset={(preset: AvatarPreset) => {
+                setAvatarConfig({ ...preset.config });
+                if (!payload) {
+                  setHeroPetName(preset.name);
+                  try {
+                    localStorage.setItem('spacepet_custom_avatar', JSON.stringify(preset.config));
+                    localStorage.setItem('spacepet_hero_pet_name', preset.name);
+                  } catch {
+                    // ignore storage errors
+                  }
+                }
+              }}
               saving={savingAvatar}
               onSaveAndPlay={() => void handleSaveAvatar(undefined)}
             />
@@ -834,7 +901,11 @@ export function WaitingRoomPage() {
           <SpacePetArcadeGame
             avatar={avatarConfig}
             petName={payload?.pet.name || heroPetName}
-            petBreed={payload?.pet.breed || 'SpacePet'}
+            petBreed={
+              payload?.pet.breed ||
+              SILHOUETTE_OPTIONS.find((s) => s.id === avatarConfig.silhouette)?.label ||
+              'SpacePet'
+            }
             trackingToken={payload?.appointment.trackingToken}
             onOpenAvatarBuilder={() => setActiveTab('avatar')}
           />

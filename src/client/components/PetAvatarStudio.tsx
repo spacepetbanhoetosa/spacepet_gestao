@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { Check, Play, Rocket, Shuffle, Sparkles } from 'lucide-react';
 import {
   ACCESSORY_OPTIONS,
@@ -9,6 +9,7 @@ import {
   POWER_OPTIONS,
   SILHOUETTE_OPTIONS,
   type AvatarCategory,
+  type AvatarPreset,
   type PetAvatarConfig,
 } from '../../shared/avatar';
 
@@ -45,6 +46,8 @@ export function PetAvatarSvg({
   className?: string;
   title?: string;
 }) {
+  const rawUid = useId();
+  const uid = rawUid.replace(/:/g, '');
   const luma = useMemo(() => getLuma(config.coatColor), [config.coatColor]);
   const isDark = luma < 92;
   const isVeryLight = luma > 212;
@@ -94,8 +97,20 @@ export function PetAvatarSvg({
       role={title ? 'img' : undefined}
       aria-label={title}
       aria-hidden={title ? undefined : true}
-      className={`${animated ? (isRunning ? 'avatar-run-body' : 'avatar-float') : ''} ${className}`.trim()}
+      className={`pet-avatar-svg ${animated ? (isRunning ? 'avatar-run-body' : 'avatar-float') : ''} ${className}`.trim()}
     >
+      <defs>
+        <radialGradient id={`${uid}-sheen`} cx="38%" cy="24%" r="72%">
+          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.34" />
+          <stop offset="52%" stopColor="#FFFFFF" stopOpacity="0.06" />
+          <stop offset="100%" stopColor="#0F172A" stopOpacity="0.22" />
+        </radialGradient>
+        <linearGradient id={`${uid}-visor`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#A5F3FC" stopOpacity="0.6" />
+          <stop offset="100%" stopColor="#0284C7" stopOpacity="0.35" />
+        </linearGradient>
+      </defs>
+
       {/* Argan Shield Aura */}
       {config.power === 'shield_argan' ? (
         <circle
@@ -284,6 +299,14 @@ export function PetAvatarSvg({
         fill={config.coatColor}
         stroke={stroke}
         strokeWidth="2"
+      />
+      <ellipse
+        cx={bodyX}
+        cy={bodyY}
+        rx={bodyRx - 1}
+        ry={bodyRy - 1}
+        fill={`url(#${uid}-sheen)`}
+        pointerEvents="none"
       />
 
       {/* Torso fur patterns */}
@@ -590,6 +613,14 @@ export function PetAvatarSvg({
         stroke={stroke}
         strokeWidth="2"
       />
+      <ellipse
+        cx={headX}
+        cy={headY}
+        rx={headRx - 1}
+        ry={headRy - 1}
+        fill={`url(#${uid}-sheen)`}
+        pointerEvents="none"
+      />
 
       {/* Curly Poodle Topknot */}
       {isCurly ? (
@@ -696,15 +727,22 @@ export function PetAvatarSvg({
         />
       ) : null}
 
-      {/* Expressive Eyes with natural blinking */}
+      {/* Expressive Studio Eyes with iris ring, double catchlight & blinking */}
+      {!isHamster && !isBird ? (
+        <ellipse cx={headX - 6} cy={headY + 6} rx="4.2" ry="2.2" fill="#FDA4AF" opacity="0.34" />
+      ) : null}
       <g className={animated ? 'avatar-eye' : undefined}>
-        <circle cx={headX - 1} cy={headY - 2} r={isPug ? 5.2 : isBird ? 3.5 : 4.2} fill="#0F172A" />
-        <circle cx={headX + 0.4} cy={headY - 3.6} r={isBird ? 1.2 : 1.5} fill="#FFFFFF" />
+        <circle cx={headX - 1} cy={headY - 2} r={isPug ? 5.6 : isBird ? 3.8 : 4.5} fill="#0F172A" />
+        <circle cx={headX - 0.6} cy={headY - 1.2} r={isPug ? 3.2 : isBird ? 1.8 : 2.5} fill="#1E293B" />
+        <circle cx={headX + 0.5} cy={headY - 3.7} r={isBird ? 1.35 : 1.7} fill="#FFFFFF" />
+        <circle cx={headX - 2.3} cy={headY - 0.2} r="0.85" fill="#E0F2FE" opacity="0.88" />
       </g>
       {!isBird ? (
         <g className={animated ? 'avatar-eye' : undefined}>
-          <circle cx={headX + 15} cy={headY - 2} r={isPug ? 4.8 : 4} fill="#0F172A" />
-          <circle cx={headX + 16.3} cy={headY - 3.4} r="1.4" fill="#FFFFFF" />
+          <circle cx={headX + 15} cy={headY - 2} r={isPug ? 5.2 : 4.3} fill="#0F172A" />
+          <circle cx={headX + 15.3} cy={headY - 1.2} r={isPug ? 2.9 : 2.3} fill="#1E293B" />
+          <circle cx={headX + 16.4} cy={headY - 3.5} r="1.55" fill="#FFFFFF" />
+          <circle cx={headX + 13.7} cy={headY - 0.3} r="0.78" fill="#E0F2FE" opacity="0.88" />
         </g>
       ) : null}
 
@@ -858,12 +896,14 @@ export function PetAvatarStudio({
   petName,
   value,
   onChange,
+  onSelectPreset,
   onSaveAndPlay,
   saving = false,
 }: {
   petName: string;
   value: PetAvatarConfig;
   onChange: (next: PetAvatarConfig) => void;
+  onSelectPreset?: (preset: AvatarPreset) => void;
   onSaveAndPlay?: () => void;
   saving?: boolean;
 }) {
@@ -893,6 +933,7 @@ export function PetAvatarStudio({
   const activePower = POWER_OPTIONS.find((p) => p.id === value.power) || POWER_OPTIONS[0];
   const activeSilhouette =
     SILHOUETTE_OPTIONS.find((s) => s.id === value.silhouette) || SILHOUETTE_OPTIONS[0];
+  const cleanName = (petName || activeSilhouette.heroName).trim();
 
   return (
     <div className="avatar-studio-grid">
@@ -917,20 +958,23 @@ export function PetAvatarStudio({
 
         <PetAvatarSvg
           config={value}
-          size={212}
+          size={216}
           animated
           motionMode={motionMode}
-          title={`Avatar espacial de ${petName || 'seu pet'}`}
+          title={`Avatar de ${cleanName}`}
         />
 
-        <div>
-          <h2 style={{ fontSize: '1.32rem', color: '#fff' }}>
-            {petName || 'Seu Pet'} Astronauta
+        <div className="avatar-nameplate">
+          <span className="hero-callsign-pill">
+            <Sparkles size={12} /> {activeSilhouette.callsign}
+          </span>
+          <h2 style={{ fontSize: '1.48rem', color: '#fff', marginTop: 6, lineHeight: 1.15 }}>
+            {cleanName}
           </h2>
-          <p style={{ fontSize: '0.8rem', color: '#7dd3fc', fontWeight: 700, marginTop: 2 }}>
-            {activeSilhouette.emoji} {activeSilhouette.label}
+          <p style={{ fontSize: '0.8rem', color: '#7dd3fc', fontWeight: 700, marginTop: 3 }}>
+            {activeSilhouette.emoji} {activeSilhouette.label} · Esquadrão SpacePet
           </p>
-          <p style={{ fontSize: '0.84rem', color: '#bae6fd', marginTop: 6 }}>
+          <p style={{ fontSize: '0.84rem', color: '#bae6fd', marginTop: 8 }}>
             Poder ativo: <strong>{activePower.label}</strong>
           </p>
           <p style={{ fontSize: '0.78rem', color: '#cbd5e1', maxWidth: 270, margin: '4px auto 0' }}>
@@ -949,7 +993,7 @@ export function PetAvatarStudio({
               onClick={onSaveAndPlay}
             >
               <Rocket size={18} />
-              {saving ? 'Salvando Herói...' : 'Salvar Herói & Jogar Agora!'}
+              {saving ? 'Salvando Herói...' : `Decolar com ${cleanName}!`}
             </button>
           ) : null}
           <button
@@ -980,20 +1024,28 @@ export function PetAvatarStudio({
               marginBottom: 8,
             }}
           >
-            Modelos Prontos (1 toque)
+            Esquadrão SpacePet (1 toque)
           </span>
           <div className="avatar-preset-grid">
-            {AVATAR_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                className="avatar-preset-chip"
-                onClick={() => onChange({ ...preset.config })}
-              >
-                <span aria-hidden="true">{preset.emoji}</span>
-                <span>{preset.name}</span>
-              </button>
-            ))}
+            {AVATAR_PRESETS.map((preset) => {
+              const active =
+                value.silhouette === preset.config.silhouette && cleanName === preset.name;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`avatar-preset-chip ${active ? 'avatar-preset-chip--active' : ''}`}
+                  title={`${preset.name} — ${preset.callsign} (${preset.breedLabel})`}
+                  onClick={() => {
+                    if (onSelectPreset) onSelectPreset(preset);
+                    else onChange({ ...preset.config });
+                  }}
+                >
+                  <span aria-hidden="true">{preset.emoji}</span>
+                  <span>{preset.name}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
