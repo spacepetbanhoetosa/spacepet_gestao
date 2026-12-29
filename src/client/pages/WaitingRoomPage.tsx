@@ -8,6 +8,7 @@ import {
   MessageCircle,
   Music2,
   Radio,
+  RotateCcw,
   Search,
   Send,
   Sparkles,
@@ -22,7 +23,10 @@ import {
   type PerfumeLevel,
 } from '../../shared/types';
 import {
+  AVATAR_PRESETS,
   DEFAULT_AVATAR_CONFIG,
+  POWER_OPTIONS,
+  SILHOUETTE_OPTIONS,
   sanitizeAvatarConfig,
   type PetAvatarConfig,
 } from '../../shared/avatar';
@@ -181,24 +185,62 @@ export function WaitingRoomPage() {
 
   const toggleAmbient = () => {
     if (ambientOn && ambientNodesRef.current) {
-      void ambientNodesRef.current.ctx.close().catch(() => undefined);
+      const { ctx, gain } = ambientNodesRef.current;
       ambientNodesRef.current = null;
       setAmbientOn(false);
+      try {
+        const now = ctx.currentTime;
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.35);
+        window.setTimeout(() => {
+          void ctx.close().catch(() => undefined);
+        }, 420);
+      } catch {
+        void ctx.close().catch(() => undefined);
+      }
       return;
     }
     try {
-      const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtor) return;
       const ctx = new AudioCtor();
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 620;
+      filter.Q.value = 0.85;
+
+      const lfo = ctx.createOscillator();
+      const lfoGain = ctx.createGain();
+      lfo.type = 'sine';
+      lfo.frequency.value = 0.12;
+      lfoGain.gain.value = 180;
+      lfo.connect(lfoGain);
+      lfoGain.connect(filter.frequency);
+      lfo.start();
+
       const gain = ctx.createGain();
-      gain.gain.value = 0.035;
+      const now = ctx.currentTime;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.042, now + 1.2);
+      filter.connect(gain);
       gain.connect(ctx.destination);
-      // Warm calming harmonic drone chord (C4 + G4 + B4)
-      [261.63, 392.0, 493.88].forEach((freq) => {
+
+      // Warm Cmaj7 ambient spa chord (C4, E4, G4, B4) with blended sine/triangle warmth
+      const notes: Array<{ freq: number; type: OscillatorType; detune: number }> = [
+        { freq: 261.63, type: 'sine', detune: -3 },
+        { freq: 329.63, type: 'triangle', detune: 2 },
+        { freq: 392.0, type: 'sine', detune: 4 },
+        { freq: 493.88, type: 'sine', detune: -2 },
+      ];
+      notes.forEach(({ freq, type, detune }) => {
         const osc = ctx.createOscillator();
-        osc.type = 'sine';
+        osc.type = type;
         osc.frequency.value = freq;
-        osc.connect(gain);
+        osc.detune.value = detune;
+        osc.connect(filter);
         osc.start();
       });
       ambientNodesRef.current = { ctx, gain };
@@ -413,7 +455,7 @@ export function WaitingRoomPage() {
             className={`waiting-tab ${activeTab === 'avatar' ? 'waiting-tab--active' : ''}`}
             onClick={() => setActiveTab('avatar')}
           >
-            <UserRound size={17} /> Avatar do Pet
+            <UserRound size={17} /> Avatar do Pet ({SILHOUETTE_OPTIONS.length})
           </button>
           <button
             type="button"
@@ -423,6 +465,73 @@ export function WaitingRoomPage() {
             <Gamepad2 size={17} /> SpacePet Odyssey
           </button>
         </nav>
+
+        {/* Quick Hero Mascot Strip */}
+        {(() => {
+          const activeSil =
+            SILHOUETTE_OPTIONS.find((s) => s.id === avatarConfig.silhouette) || SILHOUETTE_OPTIONS[0];
+          const activePow =
+            POWER_OPTIONS.find((p) => p.id === avatarConfig.power) || POWER_OPTIONS[0];
+          return (
+            <section className="hero-mascot-strip" aria-label="Mascote ativo">
+              <div className="hero-mascot-strip__info">
+                <div className="hero-mascot-strip__avatar">
+                  <PetAvatarSvg config={avatarConfig} size={46} animated motionMode="run" />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '0.92rem', fontWeight: 800, color: '#fff' }}>
+                    {payload?.pet.name || heroPetName} · {activeSil.emoji} {activeSil.label}
+                  </div>
+                  <div style={{ fontSize: '0.76rem', color: '#bae6fd' }}>
+                    Poder: <strong>{activePow.label}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="hero-mascot-strip__chips">
+                {!payload ? (
+                  AVATAR_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="avatar-preset-chip"
+                      title={`Testar ${preset.name}`}
+                      onClick={() => {
+                        setAvatarConfig({ ...preset.config });
+                        setHeroPetName(preset.name);
+                        try {
+                          localStorage.setItem('spacepet_custom_avatar', JSON.stringify(preset.config));
+                          localStorage.setItem('spacepet_hero_pet_name', preset.name);
+                        } catch {
+                          // ignore storage errors
+                        }
+                      }}
+                    >
+                      <span aria-hidden="true">{preset.emoji}</span>
+                      <span>{preset.breedLabel}</span>
+                    </button>
+                  ))
+                ) : (
+                  <button
+                    type="button"
+                    className="avatar-preset-chip"
+                    onClick={() => {
+                      const restored = sanitizeAvatarConfig(
+                        payload.pet.avatarConfig,
+                        DEFAULT_AVATAR_CONFIG
+                      );
+                      setAvatarConfig(restored);
+                      setHeroPetName(payload.pet.name);
+                      setFeedbackMsg(`Avatar de ${payload.pet.name} restaurado!`);
+                    }}
+                  >
+                    <RotateCcw size={13} /> Restaurar Meu Pet
+                  </button>
+                )}
+              </div>
+            </section>
+          );
+        })()}
 
         {/* TAB 1: Live Status & Chat (or Lookup when no token) */}
         {activeTab === 'status' ? (
