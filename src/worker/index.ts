@@ -13,12 +13,14 @@ import {
 import { defaultAvatarFromPet, sanitizeAvatarConfig } from '../shared/avatar';
 import {
   DEFAULT_ASSISTANT_CONFIG,
+  resolveCloudVoiceId,
   type Appointment,
   type AppointmentMessage,
   type AppointmentServiceLine,
   type AppointmentStatus,
   type ArcadeHighscore,
   type AssistantConfig,
+  type CloudVoiceId,
   type FinanceAppointmentRecord,
   type FinancialEntry,
   type PackagePlan,
@@ -28,6 +30,11 @@ import {
   type Subscription,
   type Tutor,
 } from '../shared/types';
+import type {
+  AssistantConversationTurn,
+  AssistantQueryResult,
+} from '../shared/voiceBriefing';
+import { synthesizeEdgeNeuralMp3 } from './edgeNeuralTts';
 
 function sanitizePhotoUrl(input: unknown): string | null | undefined {
   if (input === undefined) return undefined;
@@ -50,6 +57,7 @@ function generateTrackingToken(): string {
 }
 
 type WorkerBindings = Env & {
+  AI?: Ai;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
   TEAM_PIN?: string;
@@ -222,11 +230,16 @@ function sanitizeAssistantConfig(raw: unknown): AssistantConfig {
     : DEFAULT_ASSISTANT_CONFIG.piperVoiceId;
   const acousticProfile =
     input.acousticProfile === 'jarvis_hud' ||
+    input.acousticProfile === 'cinema_commercial' ||
     input.acousticProfile === 'studio_warm' ||
     input.acousticProfile === 'pure'
       ? input.acousticProfile
       : DEFAULT_ASSISTANT_CONFIG.acousticProfile;
-  const cloudLangVariant = input.cloudLangVariant === 'pt-PT' ? 'pt-PT' : 'pt-BR';
+  const cloudVoiceId = resolveCloudVoiceId(input);
+  const cloudLangVariant =
+    cloudVoiceId === 'duarte_portugal_hd' || input.cloudLangVariant === 'pt-PT'
+      ? 'pt-PT'
+      : 'pt-BR';
   const rateNum = Number(input.rate);
   const pitchNum = Number(input.pitch);
   return {
@@ -240,6 +253,7 @@ function sanitizeAssistantConfig(raw: unknown): AssistantConfig {
         ? input.commanderTitle.trim().slice(0, 48)
         : DEFAULT_ASSISTANT_CONFIG.commanderTitle,
     engine,
+    cloudVoiceId,
     piperVoiceId,
     nativeVoiceUri: typeof input.nativeVoiceUri === 'string' ? input.nativeVoiceUri.slice(0, 240) : '',
     cloudLangVariant,
@@ -2582,17 +2596,28 @@ app.put('/api/settings', async (c) => {
   return c.json({ settings: mapSettings(row as Record<string, unknown> | null, c.env.TEAM_PIN) });
 });
 
-// Free Neural Cloud TTS Proxy with Cloudflare Edge Caching (protected by TEAM_PIN middleware)
+// High-Fidelity Neural 24 kHz / 96 kbps TTS Proxy with Cloudflare Edge Caching (protected by TEAM_PIN middleware)
 app.get('/api/tts/stream', async (c) => {
   const rawText = (c.req.query('text') || '').replace(/\s+/g, ' ').trim();
   if (!rawText) {
     return c.json({ error: 'Parâmetro text é obrigatório.' }, 400);
   }
-  const cleanText = rawText.slice(0, 220);
+  const cleanText = rawText.slice(0, 340);
   const rawLang = (c.req.query('tl') || 'pt-BR').trim();
   const tl = rawLang === 'pt-PT' ? 'pt-PT' : 'pt-BR';
+  const rawVoice = (c.req.query('voice') || '').trim();
+  const voiceId: CloudVoiceId = resolveCloudVoiceId({
+    cloudVoiceId: rawVoice as CloudVoiceId,
+    cloudLangVariant: tl,
+  });
+  const rateNum = Number(c.req.query('rate'));
+  const pitchNum = Number(c.req.query('pitch'));
+  const rate = Number.isFinite(rateNum) ? Math.min(1.5, Math.max(0.85, rateNum)) : 1.04;
+  const pitch = Number.isFinite(pitchNum) ? Math.min(1.15, Math.max(0.85, pitchNum)) : 0.98;
+  const rateKey = rate.toFixed(2);
+  const pitchKey = pitch.toFixed(2);
 
-  const cacheUrl = `https://spacepet-tts-cache.local/v1/stream?tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(cleanText)}`;
+  const cacheUrl = `https://spacepet-tts-cache.local/v2/stream?v=${encodeURIComponent(voiceId)}&r=${rateKey}&p=${pitchKey}&q=${encodeURIComponent(cleanText)}`;
   const cacheKey = new Request(cacheUrl, { method: 'GET' });
   const edgeCache = (caches as unknown as { default?: Cache }).default;
 
@@ -2601,29 +2626,66 @@ app.get('/api/tts/stream', async (c) => {
       const hit = await edgeCache.match(cacheKey);
       if (hit) return hit;
     } catch {
-      // Cache lookup failed; continue to upstream fetch
+      // Cache lookup failed; continue to synthesis
     }
   }
 
-  const upstreamUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(tl)}&client=gtx&q=${encodeURIComponent(cleanText)}`;
-  let upstreamRes: Response;
+  let audioBytes: ArrayBuffer | null = null;
+  let ttsEngineHeader = 'edge_neural_hd';
+  let usedVoiceHeader: string = voiceId;
+  let nativeProsodyHeader = '1';
+
+  // Primary engine: Edge Neural HD 24 kHz / 96 kbps MP3 with native SSML prosody
   try {
-    upstreamRes = await fetch(upstreamUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0',
-      },
+    const neural = await synthesizeEdgeNeuralMp3({
+      text: cleanText,
+      voiceId,
+      rate,
+      pitch,
     });
-  } catch {
-    return c.json({ error: 'Serviço de voz neural temporariamente indisponível.' }, 502);
+    if (neural.audio.byteLength > 0) {
+      audioBytes = neural.audio;
+      usedVoiceHeader = neural.usedVoice;
+    }
+  } catch (err) {
+    console.warn(
+      JSON.stringify({
+        level: 'warn',
+        service: 'spacepet-gestao',
+        event: 'edge_neural_tts_fallback',
+        voiceId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
   }
 
-  if (!upstreamRes.ok) {
-    return c.json({ error: `Falha no motor de voz (${upstreamRes.status}).` }, 502);
-  }
+  // Fallback engine: secondary cloud MP3 stream (client handles rate/pitch safely)
+  if (!audioBytes) {
+    const fallbackTl = voiceId === 'duarte_portugal_hd' ? 'pt-PT' : tl;
+    const upstreamUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(fallbackTl)}&client=gtx&q=${encodeURIComponent(cleanText.slice(0, 220))}`;
+    let upstreamRes: Response;
+    try {
+      upstreamRes = await fetch(upstreamUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0',
+        },
+      });
+    } catch {
+      return c.json({ error: 'Serviço de voz neural temporariamente indisponível.' }, 502);
+    }
 
-  const audioBytes = await upstreamRes.arrayBuffer();
-  if (!audioBytes.byteLength) {
-    return c.json({ error: 'Áudio neural vazio.' }, 502);
+    if (!upstreamRes.ok) {
+      return c.json({ error: `Falha no motor de voz (${upstreamRes.status}).` }, 502);
+    }
+
+    const fallbackBytes = await upstreamRes.arrayBuffer();
+    if (!fallbackBytes.byteLength) {
+      return c.json({ error: 'Áudio neural vazio.' }, 502);
+    }
+    audioBytes = fallbackBytes;
+    ttsEngineHeader = 'cloud_fallback';
+    usedVoiceHeader = fallbackTl;
+    nativeProsodyHeader = '0';
   }
 
   const response = new Response(audioBytes, {
@@ -2631,7 +2693,11 @@ app.get('/api/tts/stream', async (c) => {
     headers: {
       'Content-Type': 'audio/mpeg',
       'Cache-Control': 'public, max-age=86400',
-      'X-SpacePet-Tts-Engine': 'cloud_neural',
+      'X-SpacePet-Tts-Engine': ttsEngineHeader,
+      'X-SpacePet-Voice': usedVoiceHeader,
+      'X-SpacePet-Native-Prosody': nativeProsodyHeader,
+      'Access-Control-Expose-Headers':
+        'X-SpacePet-Tts-Engine, X-SpacePet-Voice, X-SpacePet-Native-Prosody',
     },
   });
 
@@ -2644,6 +2710,189 @@ app.get('/api/tts/stream', async (c) => {
   }
 
   return response;
+});
+
+function extractAssistantJson(raw: unknown): {
+  title?: string;
+  spokenLines?: string[];
+  visualSummary?: string;
+} | null {
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    if (obj.response && typeof obj.response === 'object') {
+      return extractAssistantJson(obj.response);
+    }
+    if (Array.isArray(obj.spokenLines)) {
+      const lines = obj.spokenLines.map((l) => String(l).trim()).filter(Boolean).slice(0, 4);
+      if (lines.length) {
+        return {
+          title: typeof obj.title === 'string' ? obj.title.trim().slice(0, 48) : undefined,
+          spokenLines: lines,
+          visualSummary:
+            typeof obj.visualSummary === 'string'
+              ? obj.visualSummary.trim().slice(0, 140)
+              : undefined,
+        };
+      }
+    }
+  }
+  let text = '';
+  if (typeof raw === 'string') {
+    text = raw;
+  } else if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    if (typeof obj.response === 'string') {
+      text = obj.response;
+    } else if (Array.isArray(obj.choices) && obj.choices[0] && typeof obj.choices[0] === 'object') {
+      const msg = (obj.choices[0] as { message?: { content?: unknown } }).message;
+      if (typeof msg?.content === 'string') text = msg.content;
+    }
+  }
+  const clean = text.trim();
+  if (!clean) return null;
+  const start = clean.indexOf('{');
+  const end = clean.lastIndexOf('}');
+  if (start < 0 || end <= start) {
+    const single = clean.replace(/```json|```/g, '').trim();
+    if (!single) return null;
+    return { spokenLines: [single.slice(0, 320)] };
+  }
+  try {
+    const parsed = JSON.parse(clean.slice(start, end + 1)) as Record<string, unknown>;
+    const lines = Array.isArray(parsed.spokenLines)
+      ? parsed.spokenLines.map((l) => String(l).trim()).filter(Boolean).slice(0, 4)
+      : [];
+    if (!lines.length) return null;
+    return {
+      title: typeof parsed.title === 'string' ? parsed.title.trim().slice(0, 48) : undefined,
+      spokenLines: lines,
+      visualSummary:
+        typeof parsed.visualSummary === 'string'
+          ? parsed.visualSummary.trim().slice(0, 140)
+          : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Hybrid Edge AI Reasoning Endpoint (Cloudflare Workers AI Free Tier + grounded fallback to localResult)
+app.post('/api/assistant/ask', async (c) => {
+  const body = await c.req.json<{
+    query?: string;
+    selectedDate?: string;
+    persona?: AssistantConfig['persona'];
+    assistantName?: string;
+    commanderTitle?: string;
+    snapshot?: string;
+    localResult?: AssistantQueryResult;
+    history?: AssistantConversationTurn[];
+  }>();
+
+  const query = (body.query || '').trim().slice(0, 320);
+  const localResult = body.localResult;
+  if (!query || !localResult) {
+    return c.json({ error: 'Parâmetros query e localResult são obrigatórios.' }, 400);
+  }
+
+  const fallbackReply: AssistantQueryResult = {
+    ...localResult,
+    engineSource: 'tactical_nlu',
+  };
+
+  if (!c.env.AI || localResult.openNewMission) {
+    return c.json({ reply: fallbackReply });
+  }
+
+  const persona = body.persona || 'jarvis';
+  const name = (body.assistantName || (persona === 'stella' ? 'Stella' : 'J.A.R.V.I.S.')).slice(0, 32);
+  const title = (body.commanderTitle || 'Comandante Valéria').slice(0, 48);
+  const personaStyle =
+    persona === 'jarvis'
+      ? `Você é ${name}, mordomo digital estilo cinema (calmo, perspicaz, conciso e elegante). Trate a gestora como "${title}".`
+      : persona === 'stella'
+        ? `Você é ${name}, copiloto executiva calorosa, positiva e super ágil. Trate a gestora como "${title}".`
+        : `Você é ${name}, assistente executivo objetivo e direto ao ponto.`;
+
+  const systemPrompt = [
+    personaStyle,
+    'Responda SEMPRE em Português do Brasil, com frases naturais feitas para locução em voz alta (sem emojis, sem markdown, sem asteriscos, sem bullet points).',
+    'USE EXCLUSIVAMENTE os fatos reais do SNAPSHOT e do DIAGNÓSTICO TÁTICO abaixo. NUNCA invente nomes, valores, telefones ou horários.',
+    'Responda em no máximo 2 ou 3 frases curtas e inteligentes (máximo 210 caracteres por frase). Seja perspicaz e aponte um próximo passo prático quando fizer sentido.',
+    'Retorne SOMENTE um objeto JSON válido no formato: {"title":"Título curto","spokenLines":["Frase 1.","Frase 2."],"visualSummary":"Resumo visual curto"}',
+  ].join('\n');
+
+  const historyMsgs = (body.history || [])
+    .slice(-6)
+    .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && m.text)
+    .map((m) => ({
+      role: m.role,
+      content: String(m.text).slice(0, 260),
+    }));
+
+  const userContent = [
+    `SNAPSHOT OPERACIONAL (${body.selectedDate || 'hoje'}):\n${String(body.snapshot || '').slice(0, 3200)}`,
+    `DIAGNÓSTICO TÁTICO LOCAL:\nTítulo: ${localResult.title}\nResumo: ${localResult.visualSummary}\nFala base: ${localResult.spokenLines.join(' ')}`,
+    `PERGUNTA DA GESTORA: ${query}`,
+  ].join('\n\n');
+
+  const messages = [
+    { role: 'system' as const, content: systemPrompt },
+    ...historyMsgs,
+    { role: 'user' as const, content: userContent },
+  ];
+
+  const runWithModel = async (model: string) => {
+    const aiPromise = (c.env.AI as unknown as {
+      run: (m: string, input: Record<string, unknown>) => Promise<unknown>;
+    }).run(model, {
+      messages,
+      max_tokens: 260,
+      temperature: 0.25,
+    });
+    const timeoutPromise = new Promise<never>((_res, rej) =>
+      setTimeout(() => rej(new Error('Workers AI timeout')), 3400)
+    );
+    return Promise.race([aiPromise, timeoutPromise]);
+  };
+
+  let parsed: ReturnType<typeof extractAssistantJson> = null;
+  const models = [
+    '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    '@cf/meta/llama-3.1-8b-instruct-fast',
+  ];
+
+  for (const model of models) {
+    try {
+      const raw = await runWithModel(model);
+      parsed = extractAssistantJson(raw);
+      if (parsed?.spokenLines?.length) break;
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          level: 'warn',
+          service: 'spacepet-gestao',
+          event: 'workers_ai_model_fallback',
+          model,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  }
+
+  if (!parsed?.spokenLines?.length) {
+    return c.json({ reply: fallbackReply });
+  }
+
+  return c.json({
+    reply: {
+      ...localResult,
+      title: parsed.title || localResult.title,
+      spokenLines: parsed.spokenLines,
+      visualSummary: parsed.visualSummary || localResult.visualSummary,
+      engineSource: 'workers_ai_llm' as const,
+    },
+  });
 });
 
 // Batch Onboarding Import (deduplicates tutors by normalized phone digits)
