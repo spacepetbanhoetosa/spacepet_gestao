@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import {
   AlertTriangle,
@@ -6,8 +6,12 @@ import {
   ChevronDown,
   Clock,
   MessageSquareText,
+  Mic,
+  MicOff,
   Pause,
   Play,
+  Send,
+  Settings,
   SkipForward,
   Sparkles,
   Square,
@@ -19,13 +23,17 @@ import {
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
   BRIEFING_MODE_META,
+  QUICK_ASSISTANT_PROMPTS,
+  answerAssistantQuery,
   buildExecutiveBriefing,
+  type AssistantQueryResult,
   type BriefingChapter,
   type BriefingMode,
   type SpokenSegment,
 } from '../../shared/voiceBriefing';
 import { formatBrl } from '../../shared/types';
 import { useVoiceBriefingPlayer, type VoiceRate } from '../lib/voicePlayer';
+import { JarvisOrbCanvas } from './JarvisOrbCanvas';
 
 interface ExecutiveBriefingWidgetProps {
   onFilterStage?: (stage: 'todos' | 'em_curso' | 'prontos' | 'taxidog') => void;
@@ -34,11 +42,15 @@ interface ExecutiveBriefingWidgetProps {
 const RATES: VoiceRate[] = [1, 1.25, 1.5];
 
 export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidgetProps) {
-  const { data, selectedDate, openMissionDetail } = useWorkspace();
+  const { data, selectedDate, openMissionDetail, openNewMission, notifyToast } = useWorkspace();
   const navigate = useNavigate();
   const player = useVoiceBriefingPlayer();
 
+  const [queryText, setQueryText] = useState('');
+  const [lastReply, setLastReply] = useState<AssistantQueryResult | null>(null);
+
   const effectiveDate = selectedDate || data?.selectedDate || data?.todayIso || '';
+  const cfg = player.assistantConfig;
 
   const briefing = useMemo(() => {
     if (!data) return null;
@@ -46,19 +58,22 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
       payload: data,
       selectedDate: effectiveDate,
       mode: player.mode,
+      persona: cfg.persona,
+      assistantName: cfg.assistantName,
+      commanderTitle: cfg.commanderTitle,
     });
-  }, [data, effectiveDate, player.mode]);
+  }, [data, effectiveDate, player.mode, cfg.persona, cfg.assistantName, cfg.commanderTitle]);
 
   if (!data || !briefing) return null;
 
   const { headlineStats, chapters, tomorrowPetsPreview, upcomingDays, urgentPetItems } = briefing;
   const activeChapterId = player.status !== 'idle' ? player.activeSegment?.chapterId : undefined;
   const isSpeaking = player.status === 'playing';
+  const isLoading = player.status === 'loading';
   const isPaused = player.status === 'paused';
 
   const operacaoCh = chapters.find((c) => c.id === 'operacao')!;
   const clientesCh = chapters.find((c) => c.id === 'clientes_alertas')!;
-  const taxiCh = chapters.find((c) => c.id === 'taxidog')!;
   const caixaCh = chapters.find((c) => c.id === 'caixa_pacotes')!;
   const calendarioCh = chapters.find((c) => c.id === 'calendario')!;
 
@@ -74,6 +89,9 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
         payload: data,
         selectedDate: effectiveDate,
         mode: nextMode,
+        persona: cfg.persona,
+        assistantName: cfg.assistantName,
+        commanderTitle: cfg.commanderTitle,
       });
       player.startBriefing(rebuilt.segments, 0);
     }
@@ -116,6 +134,42 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
     }
   };
 
+  const runAssistantQuery = (raw: string) => {
+    const clean = raw.trim();
+    if (!clean) return;
+    const reply = answerAssistantQuery({
+      query: clean,
+      payload: data,
+      selectedDate: effectiveDate,
+      persona: cfg.persona,
+      assistantName: cfg.assistantName,
+      commanderTitle: cfg.commanderTitle,
+    });
+    setLastReply(reply);
+    setQueryText('');
+    player.speakCustomSegments(reply.spokenLines, `${cfg.assistantName} · ${reply.title}`);
+    if (reply.openNewMission) {
+      openNewMission();
+    } else if (reply.stageFilter && onFilterStage) {
+      onFilterStage(reply.stageFilter);
+    } else if (reply.href) {
+      navigate(reply.href);
+    }
+  };
+
+  const handleMicCommand = async () => {
+    try {
+      const spoken = await player.listenForVoiceCommand();
+      if (spoken) {
+        runAssistantQuery(spoken);
+      } else {
+        notifyToast('Não captei nenhum comando. Tente falar novamente.');
+      }
+    } catch (err) {
+      notifyToast((err as Error).message);
+    }
+  };
+
   const progressPct =
     player.segments.length > 0 && player.activeIndex >= 0
       ? Math.round(((player.activeIndex + 1) / player.segments.length) * 100)
@@ -126,33 +180,45 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
       className="briefing-cockpit"
       aria-labelledby="briefing-cockpit-heading"
     >
-      {/* Hands-Free Voice Header */}
+      {/* Hands-Free Voice Header with Holographic Jarvis Orb */}
       <div className="briefing-header">
-        <div className="briefing-header__intro">
-          <div className="briefing-kicker">
-            <span className="briefing-kicker__dot" aria-hidden="true" />
-            <span>Copiloto em Tempo Real</span>
-          </div>
-          <h2 id="briefing-cockpit-heading" className="briefing-title">
-            {briefing.greeting} · Resumo de {briefing.dateLabel}
-          </h2>
-          <div className="briefing-quick-badges">
-            <span className={`briefing-pill ${headlineStats.remainingCount > 0 ? 'briefing-pill--amber' : 'briefing-pill--ok'}`}>
-              Faltam {headlineStats.remainingCount}
-            </span>
-            {headlineStats.readyCount > 0 ? (
-              <span className="briefing-pill briefing-pill--coral">
-                {headlineStats.readyCount} pronto{headlineStats.readyCount === 1 ? '' : 's'} p/ entrega
+        <div className="briefing-header__identity">
+          <JarvisOrbCanvas
+            size={68}
+            status={player.status}
+            isListening={player.isListening}
+            isNativeEngine={cfg.engine === 'browser_native'}
+            onClick={() => player.togglePlayPause(briefing.segments)}
+            title={`Acionar ${cfg.assistantName}`}
+          />
+          <div className="briefing-header__intro">
+            <div className="briefing-kicker">
+              <span className="briefing-kicker__dot" aria-hidden="true" />
+              <span>
+                {cfg.assistantName} · {player.activeEngineLabel}
               </span>
-            ) : null}
-            {headlineStats.unreadMessagesCount > 0 ? (
-              <span className="briefing-pill briefing-pill--coral">
-                {headlineStats.unreadMessagesCount} recado{headlineStats.unreadMessagesCount === 1 ? '' : 's'}
+            </div>
+            <h2 id="briefing-cockpit-heading" className="briefing-title">
+              {briefing.greeting} · Resumo de {briefing.dateLabel}
+            </h2>
+            <div className="briefing-quick-badges">
+              <span className={`briefing-pill ${headlineStats.remainingCount > 0 ? 'briefing-pill--amber' : 'briefing-pill--ok'}`}>
+                Faltam {headlineStats.remainingCount}
               </span>
-            ) : null}
-            <span className="briefing-pill briefing-pill--info">
-              Amanhã: {headlineStats.tomorrowCount} pet{headlineStats.tomorrowCount === 1 ? '' : 's'}
-            </span>
+              {headlineStats.readyCount > 0 ? (
+                <span className="briefing-pill briefing-pill--coral">
+                  {headlineStats.readyCount} pronto{headlineStats.readyCount === 1 ? '' : 's'} p/ entrega
+                </span>
+              ) : null}
+              {headlineStats.unreadMessagesCount > 0 ? (
+                <span className="briefing-pill briefing-pill--coral">
+                  {headlineStats.unreadMessagesCount} recado{headlineStats.unreadMessagesCount === 1 ? '' : 's'}
+                </span>
+              ) : null}
+              <span className="briefing-pill briefing-pill--info">
+                Amanhã: {headlineStats.tomorrowCount} pet{headlineStats.tomorrowCount === 1 ? '' : 's'}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -175,7 +241,9 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
                       ? 'Pausar leitura em voz alta'
                       : isPaused
                         ? 'Continuar leitura em voz alta'
-                        : 'Ouvir resumo completo do dia em voz alta'
+                        : isLoading
+                          ? 'Cancelar síntese de áudio'
+                          : 'Ouvir resumo completo do dia em voz alta'
                   }
                 >
                   {isSpeaking ? (
@@ -188,6 +256,19 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
                       </span>
                       <Pause size={17} />
                       <span>Pausar</span>
+                    </>
+                  ) : isLoading ? (
+                    <>
+                      <span className="voice-wave" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </span>
+                      <span>
+                        {player.downloadProgress != null
+                          ? `IA ${player.downloadProgress}%`
+                          : 'Conectando...'}
+                      </span>
                     </>
                   ) : isPaused ? (
                     <>
@@ -202,6 +283,16 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
                       </span>
                     </>
                   )}
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm briefing-ctrl-btn"
+                  onClick={() => navigate('/ajustes#assistente-voz')}
+                  title="Escolher voz neural, persona J.A.R.V.I.S. / Stella e timbre"
+                >
+                  <Settings size={15} />
+                  <span>Voz</span>
                 </button>
 
                 {player.status !== 'idle' ? (
@@ -250,9 +341,9 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
                     <button
                       key={r}
                       type="button"
-                      className={`briefing-rate-chip ${player.rate === r ? 'briefing-rate-chip--active' : ''}`}
+                      className={`briefing-rate-chip ${Math.abs(player.rate - r) < 0.08 ? 'briefing-rate-chip--active' : ''}`}
                       onClick={() => player.setVoiceRate(r)}
-                      aria-pressed={player.rate === r}
+                      aria-pressed={Math.abs(player.rate - r) < 0.08}
                     >
                       {r}x
                     </button>
@@ -264,20 +355,119 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
         </div>
       </div>
 
+      {/* Interactive Jarvis Voice Command & Quick Question HUD */}
+      <div className="jarvis-command-bar">
+        <form
+          className="jarvis-command-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            runAssistantQuery(queryText);
+          }}
+        >
+          {player.recognitionSupported ? (
+            <button
+              type="button"
+              id="btn-jarvis-mic"
+              className={`jarvis-mic-btn ${player.isListening ? 'jarvis-mic-btn--listening' : ''}`}
+              onClick={() => void handleMicCommand()}
+              title="Perguntar por voz com as mãos livres"
+              aria-label="Falar comando para o assistente"
+            >
+              {player.isListening ? <MicOff size={16} /> : <Mic size={16} />}
+              <span>{player.isListening ? 'Ouvindo...' : 'Falar'}</span>
+            </button>
+          ) : null}
+
+          <input
+            type="text"
+            id="input-jarvis-query"
+            className="jarvis-command-input"
+            value={queryText}
+            onChange={(e) => setQueryText(e.target.value)}
+            placeholder={`Pergunte ao ${cfg.assistantName}: "O que falta hoje?" ou "Quem está pronto?"`}
+            aria-label={`Perguntar ao ${cfg.assistantName}`}
+          />
+          <button
+            type="submit"
+            className="btn btn--secondary btn--sm"
+            disabled={!queryText.trim()}
+            aria-label="Enviar pergunta ao assistente"
+          >
+            <Send size={14} />
+            Perguntar
+          </button>
+        </form>
+
+        <div className="jarvis-prompt-chips" role="group" aria-label="Perguntas rápidas">
+          {QUICK_ASSISTANT_PROMPTS.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              className="briefing-action-chip"
+              onClick={() => runAssistantQuery(item.query)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {lastReply ? (
+          <div className="jarvis-reply-card" role="status" aria-live="polite">
+            <div className="jarvis-reply-card__head">
+              <strong>
+                {cfg.assistantName} · {lastReply.title}
+              </strong>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {lastReply.appointmentId ? (
+                  <button
+                    type="button"
+                    className="briefing-action-chip"
+                    onClick={() => openMissionDetail(lastReply.appointmentId!)}
+                  >
+                    Abrir ficha
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="briefing-action-chip"
+                  onClick={() => setLastReply(null)}
+                >
+                  Fechar
+                </button>
+              </div>
+            </div>
+            <p className="jarvis-reply-card__text">{lastReply.spokenLines.join(' ')}</p>
+          </div>
+        ) : null}
+      </div>
+
       {/* Live Teleprompter Subtitle Bar */}
-      {player.status !== 'idle' && player.activeSegment ? (
+      {player.status !== 'idle' && (player.activeSegment || player.loadingMessage) ? (
         <div className="briefing-teleprompter" role="status" aria-live="polite">
           <div className="briefing-teleprompter__top">
-            <strong>{player.activeSegment.chapterTitle}</strong>
+            <strong>
+              {player.loadingMessage || player.activeSegment?.chapterTitle || cfg.assistantName}
+            </strong>
             <span>
-              {player.activeIndex + 1} / {player.segments.length} · {isPaused ? 'Pausado' : 'Ditando agora'}
+              {player.segments.length > 0
+                ? `${Math.max(1, player.activeIndex + 1)} / ${player.segments.length} · `
+                : ''}
+              {isLoading ? 'Preparando áudio...' : isPaused ? 'Pausado' : player.activeEngineLabel}
             </span>
           </div>
-          <p className="briefing-teleprompter__text">{player.activeSegment.text}</p>
+          {player.activeSegment ? (
+            <p className="briefing-teleprompter__text">{player.activeSegment.text}</p>
+          ) : null}
           <div className="briefing-teleprompter__track" aria-hidden="true">
             <div
               className="briefing-teleprompter__fill"
-              style={{ width: `${progressPct}%` }}
+              style={{
+                width: `${
+                  player.downloadProgress != null && isLoading
+                    ? player.downloadProgress
+                    : progressPct
+                }%`,
+              }}
             />
           </div>
         </div>

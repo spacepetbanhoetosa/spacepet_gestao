@@ -10,6 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { AssistantVoiceStudioCard } from '../components/AssistantVoiceStudioCard';
 import { ModalDialog } from '../components/ModalDialog';
 import {
   apiRequest,
@@ -191,6 +192,9 @@ export function AjustesPage() {
           operação real, backup e parâmetros do TaxiDog.
         </p>
       </div>
+
+      {/* Virtual Assistant & Free Neural Voice Studio */}
+      <AssistantVoiceStudioCard />
 
       {/* Security & Team PIN Card */}
       <section className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>

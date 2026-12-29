@@ -230,6 +230,9 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
   if (!colNames.has('pin_hash')) {
     alterStmts.push(db.prepare('ALTER TABLE shop_settings ADD COLUMN pin_hash TEXT'));
   }
+  if (!colNames.has('assistant_config_json')) {
+    alterStmts.push(db.prepare('ALTER TABLE shop_settings ADD COLUMN assistant_config_json TEXT'));
+  }
   if (!petColNames.has('avatar_config_json')) {
     alterStmts.push(db.prepare('ALTER TABLE pets ADD COLUMN avatar_config_json TEXT'));
   }

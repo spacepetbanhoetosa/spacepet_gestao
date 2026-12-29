@@ -50,15 +50,20 @@ const CACHE_KEY = 'spacepet_bootstrap_cache_v1';
 const OUTBOX_KEY = 'spacepet_offline_outbox_v1';
 const PIN_KEY = 'spacepet_team_pin';
 
-function getHeaders(): HeadersInit {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
+export function getAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
   const pin = sessionStorage.getItem(PIN_KEY) || localStorage.getItem(PIN_KEY);
   if (pin) {
     headers['X-SpacePet-Pin'] = pin;
   }
   return headers;
+}
+
+function getHeaders(): HeadersInit {
+  return {
+    'Content-Type': 'application/json',
+    ...getAuthHeaders(),
+  };
 }
 
 export function setStoredTeamPin(pin: string): void {

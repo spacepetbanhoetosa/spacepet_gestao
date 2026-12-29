@@ -2,6 +2,7 @@ import {
   STATUS_META,
   formatBrl,
   type Appointment,
+  type AssistantPersonaId,
   type FinanceAppointmentRecord,
   type FinancialEntry,
   type LiveAlert,
@@ -13,6 +14,36 @@ import {
 } from './types';
 
 export type BriefingMode = 'rapido' | 'completo' | 'pendencias' | 'agenda';
+
+export type AssistantQueryIntent =
+  | 'o_que_falta'
+  | 'prontos'
+  | 'alertas_recados'
+  | 'caixa_contas'
+  | 'taxidog'
+  | 'amanha_calendario'
+  | 'pacotes'
+  | 'acao_navegar'
+  | 'resumo_geral';
+
+export interface AssistantQueryResult {
+  intent: AssistantQueryIntent;
+  title: string;
+  spokenLines: string[];
+  visualSummary: string;
+  href?: string;
+  appointmentId?: string;
+  stageFilter?: 'todos' | 'em_curso' | 'prontos' | 'taxidog';
+  openNewMission?: boolean;
+}
+
+export const QUICK_ASSISTANT_PROMPTS: Array<{ label: string; query: string }> = [
+  { label: 'O que falta hoje?', query: 'O que falta hoje?' },
+  { label: 'Quem está pronto?', query: 'Quem está pronto para entrega?' },
+  { label: 'Recados & Alertas', query: 'Tem recados ou alertas críticos?' },
+  { label: 'Como está o caixa?', query: 'Como está o caixa e as contas?' },
+  { label: 'Agenda de amanhã', query: 'Como está a agenda de amanhã?' },
+];
 
 export type BriefingChapterId =
   | 'operacao'
@@ -304,13 +335,19 @@ export function buildExecutiveBriefing(input: {
   selectedDate: string;
   mode: BriefingMode;
   nowHour?: number;
+  persona?: AssistantPersonaId;
+  assistantName?: string;
+  commanderTitle?: string;
 }): ExecutiveBriefingResult {
   const { payload, mode, nowHour } = input;
+  const persona: AssistantPersonaId = input.persona || 'direto';
   const selectedDate = input.selectedDate || payload.selectedDate || payload.todayIso;
   const todayIso = payload.todayIso || selectedDate;
   const isToday = selectedDate === todayIso;
   const dateLabel = formatDateHumanPt(selectedDate, todayIso);
   const managerFirstName = extractFirstName(payload.settings?.ceoName);
+  const commanderTitle = sanitizeText(input.commanderTitle) || `Comandante ${managerFirstName}`;
+  const assistantName = sanitizeText(input.assistantName) || (persona === 'stella' ? 'Stella' : 'J.A.R.V.I.S.');
   const greeting = `${getGreetingByHour(nowHour)}, ${managerFirstName}`;
 
   const dayAppts = (payload.appointments || [])
@@ -910,14 +947,61 @@ export function buildExecutiveBriefing(input: {
     calendarioChapter,
   ];
 
-  // --- Assemble Spoken Segments according to Mode ---
+  // --- Assemble Spoken Segments according to Mode & Persona ---
   const rawSegments: Array<{ chapterId: BriefingChapterId; chapterTitle: string; text: string }> = [];
+  const timeGreeting = getGreetingByHour(nowHour);
+
+  const buildOpeningLine = (scope: BriefingMode): string => {
+    if (persona === 'jarvis') {
+      const displayName = assistantName.replace(/\./g, '');
+      if (scope === 'rapido') {
+        return `Sistemas da estação online, ${commanderTitle}. Aqui é ${displayName}. Telemetria rápida sincronizada para ${dateLabel}.`;
+      }
+      if (scope === 'pendencias') {
+        return `${commanderTitle}, relatório de pendências e alertas prioritários de ${dateLabel} na tela.`;
+      }
+      if (scope === 'agenda') {
+        return `${commanderTitle}, acessando a agenda cronológica de ${dateLabel} e o horizonte da semana.`;
+      }
+      return `Sistemas da estação online, ${commanderTitle}. Iniciando briefing tático completo da SpacePet para ${dateLabel}.`;
+    }
+    if (persona === 'stella') {
+      if (scope === 'rapido') {
+        return `${timeGreeting}, ${managerFirstName}! Aqui é a ${assistantName}. Estação SpacePet sincronizada, vamos ao resumo de ${dateLabel}.`;
+      }
+      if (scope === 'pendencias') {
+        return `${timeGreeting}, ${managerFirstName}! Separei o que falta e os alertas importantes de ${dateLabel}.`;
+      }
+      if (scope === 'agenda') {
+        return `${timeGreeting}, ${managerFirstName}! Confira a agenda de ${dateLabel} e os próximos dias.`;
+      }
+      return `${timeGreeting}, ${managerFirstName}! Aqui é a ${assistantName}. Vamos ao panorama completo da SpacePet para ${dateLabel}.`;
+    }
+    // 'direto'
+    if (scope === 'rapido') {
+      return `${greeting}. Aqui está o resumo rápido da SpacePet para ${dateLabel}.`;
+    }
+    if (scope === 'pendencias') {
+      return `${greeting}. Listando o que falta e os alertas prioritários de ${dateLabel}.`;
+    }
+    if (scope === 'agenda') {
+      return `${greeting}. Agenda detalhada de ${dateLabel} e calendário dos próximos dias.`;
+    }
+    return `${greeting}. Iniciando o briefing completo da operação SpacePet para ${dateLabel}.`;
+  };
+
+  const closingLine =
+    persona === 'jarvis'
+      ? 'Transmissão concluída. Todos os sistemas sob seu comando.'
+      : persona === 'stella'
+        ? `Tudo pronto, ${managerFirstName}! Excelente operação para a equipe hoje.`
+        : 'Fim do briefing. Bom trabalho e ótima operação.';
 
   if (mode === 'rapido') {
     rawSegments.push({
       chapterId: 'operacao',
       chapterTitle: operacaoChapter.title,
-      text: `${greeting}. Aqui está o resumo rápido da SpacePet para ${dateLabel}.`,
+      text: buildOpeningLine('rapido'),
     });
     if (operacaoSpoken[0]) {
       rawSegments.push({
@@ -974,7 +1058,7 @@ export function buildExecutiveBriefing(input: {
     rawSegments.push({
       chapterId: 'operacao',
       chapterTitle: operacaoChapter.title,
-      text: `${greeting}. Listando o que falta e os alertas prioritários de ${dateLabel}.`,
+      text: buildOpeningLine('pendencias'),
     });
     if (remainingAppts.length > 0) {
       const remNames = joinNaturalList(
@@ -1025,7 +1109,7 @@ export function buildExecutiveBriefing(input: {
     rawSegments.push({
       chapterId: 'operacao',
       chapterTitle: operacaoChapter.title,
-      text: `${greeting}. Agenda detalhada de ${dateLabel} e calendário dos próximos dias.`,
+      text: buildOpeningLine('agenda'),
     });
     if (agendaLineSpoken.length === 0) {
       rawSegments.push({
@@ -1054,7 +1138,7 @@ export function buildExecutiveBriefing(input: {
     rawSegments.push({
       chapterId: 'operacao',
       chapterTitle: operacaoChapter.title,
-      text: `${greeting}. Iniciando o briefing completo da operação SpacePet para ${dateLabel}.`,
+      text: buildOpeningLine('completo'),
     });
     for (const ch of chapters) {
       for (const s of ch.spokenSentences) {
@@ -1068,7 +1152,7 @@ export function buildExecutiveBriefing(input: {
     rawSegments.push({
       chapterId: 'calendario',
       chapterTitle: calendarioChapter.title,
-      text: 'Fim do briefing. Bom trabalho e ótima operação.',
+      text: closingLine,
     });
   }
 
@@ -1111,3 +1195,160 @@ export function buildExecutiveBriefing(input: {
     estimatedDurationSeconds,
   };
 }
+
+function normalizePtQuery(raw: string): string {
+  return sanitizeText(raw)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+export function answerAssistantQuery(input: {
+  query: string;
+  payload: ExecutiveBriefingPayload;
+  selectedDate: string;
+  persona?: AssistantPersonaId;
+  assistantName?: string;
+  commanderTitle?: string;
+  nowHour?: number;
+}): AssistantQueryResult {
+  const q = normalizePtQuery(input.query);
+  const briefing = buildExecutiveBriefing({
+    payload: input.payload,
+    selectedDate: input.selectedDate,
+    mode: 'completo',
+    persona: input.persona,
+    assistantName: input.assistantName,
+    commanderTitle: input.commanderTitle,
+    nowHour: input.nowHour,
+  });
+
+  const prefix =
+    input.persona === 'jarvis'
+      ? `Entendido, ${sanitizeText(input.commanderTitle) || `Comandante ${briefing.managerFirstName}`}. `
+      : input.persona === 'stella'
+        ? `Claro, ${briefing.managerFirstName}! `
+        : '';
+
+  const wantsNavigate = /\b(abrir|abra|ir para|mostrar tela|navegar|acessar)\b/.test(q);
+  const operacaoCh = briefing.chapters.find((c) => c.id === 'operacao')!;
+  const clientesCh = briefing.chapters.find((c) => c.id === 'clientes_alertas')!;
+  const taxiCh = briefing.chapters.find((c) => c.id === 'taxidog')!;
+  const caixaCh = briefing.chapters.find((c) => c.id === 'caixa_pacotes')!;
+  const calendarioCh = briefing.chapters.find((c) => c.id === 'calendario')!;
+
+  if (/\b(lancar missao|novo agendamento|agendar pet|nova missao|marcar banho)\b/.test(q)) {
+    return {
+      intent: 'acao_navegar',
+      title: 'Nova Missão',
+      spokenLines: [`${prefix}Abrindo o lançamento rápido de nova missão agora.`],
+      visualSummary: 'Abrindo o formulário de novo agendamento.',
+      openNewMission: true,
+    };
+  }
+
+  if (/\b(pronto|entregar|retirada|pouso|terminou|finalizado)\b/.test(q)) {
+    const readyCount = briefing.headlineStats.readyCount;
+    const readyLine =
+      readyCount > 0
+        ? operacaoCh.spokenSentences.find((s) => /pronto/i.test(s)) ||
+          `Temos ${pluralize(readyCount, 'pet pronto', 'pets prontos')} aguardando retirada ou entrega.`
+        : 'No momento não há nenhum pet pronto aguardando retirada.';
+    return {
+      intent: 'prontos',
+      title: 'Pets Prontos',
+      spokenLines: [`${prefix}${readyLine}`],
+      visualSummary: readyLine,
+      stageFilter: readyCount > 0 ? 'prontos' : 'todos',
+    };
+  }
+
+  if (/\b(recado|mensagem|chat|sala de espera|alerta|perfume|alergia|saude|cuidado|especial)\b/.test(q)) {
+    const lines = clientesCh.spokenSentences.slice(0, 3);
+    const firstUrgent = briefing.urgentPetItems[0];
+    return {
+      intent: 'alertas_recados',
+      title: 'Recados & Cuidados',
+      spokenLines: [`${prefix}${lines[0] || 'Nenhum alerta crítico pendente.'}`, ...lines.slice(1)],
+      visualSummary: clientesCh.headline,
+      appointmentId: firstUrgent?.appointmentId,
+    };
+  }
+
+  if (/\b(caixa|financeiro|dinheiro|faturamento|receber|pix|conta|contas|despesa|pagar)\b/.test(q)) {
+    const lines = caixaCh.spokenSentences.slice(0, 3);
+    return {
+      intent: 'caixa_contas',
+      title: 'Caixa & Obrigações',
+      spokenLines: [`${prefix}${lines[0]}`, ...lines.slice(1)],
+      visualSummary: caixaCh.headline,
+      href: wantsNavigate ? '/financeiro' : undefined,
+    };
+  }
+
+  if (/\b(taxi|rota|rotas|coleta|buscar|levar|motorista|van)\b/.test(q)) {
+    const lines = taxiCh.spokenSentences.slice(0, 3);
+    return {
+      intent: 'taxidog',
+      title: 'Logística TaxiDog',
+      spokenLines: [`${prefix}${lines[0]}`, ...lines.slice(1)],
+      visualSummary: taxiCh.headline,
+      stageFilter: !wantsNavigate ? 'taxidog' : undefined,
+      href: wantsNavigate ? '/rotas' : undefined,
+    };
+  }
+
+  if (/\b(amanha|semana|calendario|agenda livre|encaixe|proximos dias)\b/.test(q)) {
+    const lines = calendarioCh.spokenSentences.slice(0, 3);
+    return {
+      intent: 'amanha_calendario',
+      title: 'Calendário & Amanhã',
+      spokenLines: [`${prefix}${lines[0]}`, ...lines.slice(1)],
+      visualSummary: calendarioCh.headline,
+    };
+  }
+
+  if (/\b(pacote|pacotes|clube|assinatura|credito|renovacao|vencer)\b/.test(q)) {
+    const pkgBullet =
+      caixaCh.visualBullets.find((b) => /pacote/i.test(b)) ||
+      'Nenhum pacote exige renovação imediata.';
+    const pkgSpoken =
+      caixaCh.spokenSentences.find((s) => /pacote|assinatura/i.test(s)) ||
+      'Todos os pacotes ativos estão com créditos em dia.';
+    return {
+      intent: 'pacotes',
+      title: 'Clube & Pacotes',
+      spokenLines: [`${prefix}${pkgSpoken}`],
+      visualSummary: pkgBullet,
+      href: wantsNavigate ? '/pacotes' : undefined,
+    };
+  }
+
+  if (/\b(falta|faltam|pendente|fila|proximo|bancada|status|andamento|resumo)\b/.test(q)) {
+    const lines = operacaoCh.spokenSentences.slice(0, 3);
+    return {
+      intent: 'o_que_falta',
+      title: 'Status & O Que Falta',
+      spokenLines: [`${prefix}${lines[0] || 'Agenda vazia para esta data.'}`, ...lines.slice(1)],
+      visualSummary: operacaoCh.headline,
+      stageFilter: briefing.headlineStats.remainingCount > 0 ? 'em_curso' : undefined,
+    };
+  }
+
+  const quickBriefing = buildExecutiveBriefing({
+    payload: input.payload,
+    selectedDate: input.selectedDate,
+    mode: 'rapido',
+    persona: input.persona,
+    assistantName: input.assistantName,
+    commanderTitle: input.commanderTitle,
+    nowHour: input.nowHour,
+  });
+  return {
+    intent: 'resumo_geral',
+    title: 'Resumo Geral da Estação',
+    spokenLines: quickBriefing.segments.map((s) => s.text),
+    visualSummary: `${operacaoCh.headline} · ${caixaCh.headline}`,
+  };
+}
+

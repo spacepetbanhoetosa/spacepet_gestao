@@ -275,6 +275,44 @@ export interface LiveAlert {
   actionHref: string;
 }
 
+export type AssistantPersonaId = 'jarvis' | 'stella' | 'direto';
+export type AssistantVoiceEngine = 'cloud_neural' | 'piper_local' | 'browser_native';
+export type PiperVoiceId =
+  | 'pt_BR-faber-medium'
+  | 'pt_BR-helena-medium'
+  | 'pt_BR-cadu-medium'
+  | 'pt_BR-jeff-medium'
+  | 'pt_BR-edresson-low';
+export type AcousticProfileId = 'jarvis_hud' | 'studio_warm' | 'pure';
+
+export interface AssistantConfig {
+  persona: AssistantPersonaId;
+  assistantName: string;
+  commanderTitle: string;
+  engine: AssistantVoiceEngine;
+  piperVoiceId: PiperVoiceId;
+  nativeVoiceUri: string;
+  cloudLangVariant: 'pt-BR' | 'pt-PT';
+  acousticProfile: AcousticProfileId;
+  rate: number; // 0.9 .. 1.5
+  pitch: number; // 0.85 .. 1.15
+  chimesEnabled: boolean;
+}
+
+export const DEFAULT_ASSISTANT_CONFIG: AssistantConfig = {
+  persona: 'jarvis',
+  assistantName: 'J.A.R.V.I.S.',
+  commanderTitle: 'Comandante Valéria',
+  engine: 'cloud_neural',
+  piperVoiceId: 'pt_BR-faber-medium',
+  nativeVoiceUri: '',
+  cloudLangVariant: 'pt-BR',
+  acousticProfile: 'jarvis_hud',
+  rate: 1.05,
+  pitch: 1.0,
+  chimesEnabled: true,
+};
+
 export interface ShopSettings {
   shopName: string;
   ceoName: string;
@@ -292,6 +330,7 @@ export interface ShopSettings {
   cloudWhatsappEnabled: boolean;
   demoMode: boolean;
   pinConfigured: boolean;
+  assistantConfig?: AssistantConfig;
 }
 
 export type RouteStopKind = 'pickup' | 'dropoff';

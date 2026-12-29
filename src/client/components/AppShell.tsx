@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import {
   Bell,
@@ -60,14 +60,26 @@ export function AppShell() {
   const navigate = useNavigate();
   const [alertsOpen, setAlertsOpen] = useState(false);
 
+  const serverAssistantConfig = data?.settings.assistantConfig;
+  const syncAssistantConfig = voicePlayer.syncAssistantConfigFromServer;
+  useEffect(() => {
+    if (serverAssistantConfig) {
+      syncAssistantConfig(serverAssistantConfig);
+    }
+  }, [serverAssistantConfig, syncAssistantConfig]);
+
+  const cfg = voicePlayer.assistantConfig;
   const quickBriefing = useMemo(() => {
     if (!data) return null;
     return buildExecutiveBriefing({
       payload: data,
       selectedDate: selectedDate || data.selectedDate || data.todayIso,
       mode: voicePlayer.mode,
+      persona: cfg.persona,
+      assistantName: cfg.assistantName,
+      commanderTitle: cfg.commanderTitle,
     });
-  }, [data, selectedDate, voicePlayer.mode]);
+  }, [data, selectedDate, voicePlayer.mode, cfg.persona, cfg.assistantName, cfg.commanderTitle]);
 
   const alerts = data?.liveAlerts || [];
   const todayCount = (data?.appointments || []).filter((a) => a.status !== 'cancelado').length;
