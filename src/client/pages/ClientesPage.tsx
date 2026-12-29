@@ -5,6 +5,7 @@ import {
   CalendarPlus,
   Download,
   MapPin,
+  Maximize2,
   MessageCircle,
   Pencil,
   Plus,
@@ -18,6 +19,7 @@ import { useWorkspace } from '../context/WorkspaceContext';
 import { ModalDialog } from '../components/ModalDialog';
 import { ClientOnboardingModal } from '../components/ClientOnboardingModal';
 import { PetAvatar } from '../components/PetAvatar';
+import { PetDetailModal } from '../components/PetDetailModal';
 import { PetPhotoPicker } from '../components/PetPhotoPicker';
 import { apiRequest, dispatchWhatsapp } from '../lib/api';
 import {
@@ -32,7 +34,7 @@ import {
 } from '../../shared/types';
 
 export function ClientesPage() {
-  const { data, refresh, notifyToast, openNewMission } = useWorkspace();
+  const { data, refresh, notifyToast, openNewMission, openMissionDetail } = useWorkspace();
   const navigate = useNavigate();
 
   const [query, setQuery] = useState('');
@@ -42,6 +44,7 @@ export function ClientesPage() {
   const [expressOpen, setExpressOpen] = useState(false);
   const [petModalOpen, setPetModalOpen] = useState(false);
   const [editingPet, setEditingPet] = useState<Pet | null>(null);
+  const [viewingPet, setViewingPet] = useState<Pet | null>(null);
 
   // Express (Tutor + Pet + CEP) state
   const [exName, setExName] = useState('');
@@ -507,21 +510,27 @@ export function ClientesPage() {
           {filteredPets.map((pet) => (
             <article
               key={pet.id}
-              className="surface-card"
-              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+              className="surface-card pet-passport-card"
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-                <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: 12, alignItems: 'center', minWidth: 0 }}>
                   <PetAvatar
                     name={pet.name}
                     photoUrl={pet.photoUrl}
                     avatarColor={pet.avatarColor}
                     avatarConfig={pet.avatarConfig}
-                    size={48}
+                    size={54}
                   />
-                  <div>
-                    <h2 style={{ fontSize: '1.12rem', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {pet.name}
+                  <div style={{ minWidth: 0 }}>
+                    <h2 style={{ fontSize: '1.12rem', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="pet-card__expand-btn"
+                        aria-label={`Ver ficha completa e foto de ${pet.name}`}
+                        onClick={() => setViewingPet(pet)}
+                      >
+                        {pet.name}
+                      </button>
                       <span className="badge badge--neutral">
                         {pet.species === 'gato' ? 'Gato' : 'Cão'} · {pet.size}
                       </span>
@@ -529,6 +538,10 @@ export function ClientesPage() {
                     <div style={{ fontSize: '0.83rem', color: 'var(--ink-secondary)' }}>
                       {pet.breed} · {pet.weightKg} kg · Pelagem {pet.coatType}
                     </div>
+                    <span className="pet-card__photo-hint">
+                      <Maximize2 size={11} />
+                      {pet.photoUrl ? 'Ver foto e ficha completa' : 'Expandir ficha completa'}
+                    </span>
                   </div>
                 </div>
 
@@ -536,6 +549,7 @@ export function ClientesPage() {
                   type="button"
                   className="icon-btn"
                   aria-label={`Editar ficha de ${pet.name}`}
+                  title={`Editar ficha de ${pet.name}`}
                   onClick={() => openEditPet(pet)}
                 >
                   <Pencil size={16} />
@@ -607,6 +621,7 @@ export function ClientesPage() {
                     <button
                       type="button"
                       className="btn btn--whatsapp btn--sm"
+                      aria-label={`Conversar no WhatsApp com ${pet.tutorName || 'tutor'}`}
                       onClick={() =>
                         dispatchWhatsapp({
                           phone: pet.tutorPhone!,
@@ -633,6 +648,28 @@ export function ClientesPage() {
           ))}
         </div>
       )}
+
+      {/* Expanded Pet Dossier & Photo Viewer Modal */}
+      <PetDetailModal
+        pet={viewingPet}
+        tutor={tutors.find((t) => t.id === viewingPet?.tutorId)}
+        subscriptions={data?.subscriptions || []}
+        appointments={[...(data?.appointments || []), ...(data?.financeAppointments || [])]}
+        todayIso={data?.todayIso}
+        onClose={() => setViewingPet(null)}
+        onEdit={(p) => {
+          setViewingPet(null);
+          openEditPet(p);
+        }}
+        onSchedule={(p) => {
+          setViewingPet(null);
+          openNewMission({ petId: p.id });
+        }}
+        onOpenAppointment={(apptId) => {
+          setViewingPet(null);
+          openMissionDetail(apptId);
+        }}
+      />
 
       {/* Onboarding Modal (Link / WhatsApp Freeform / CSV & Sheets) */}
       <ClientOnboardingModal
