@@ -11,6 +11,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { ExecutiveBriefingWidget } from '../components/ExecutiveBriefingWidget';
 import { PetAvatar } from '../components/PetAvatar';
 import { apiRequest, dispatchWhatsapp } from '../lib/api';
 import {
@@ -218,6 +219,9 @@ export function AgendaPage() {
           />
         </div>
       </section>
+
+      {/* Real-Time Executive Summary & Hands-Free Voice Briefing */}
+      <ExecutiveBriefingWidget onFilterStage={(stage) => setStageFilter(stage)} />
 
       {/* 7-Day Tactile Date Strip */}
       <div className="date-strip" role="tablist" aria-label="Selecionar dia da agenda">

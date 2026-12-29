@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import {
   Bell,
@@ -11,8 +11,10 @@ import {
   Route as RouteIcon,
   Settings,
   Sparkles,
+  Square,
   Sun,
   Users,
+  Volume2,
   Wallet,
   WifiOff,
   X,
@@ -22,6 +24,8 @@ import { ModalDialog } from './ModalDialog';
 import { NewMissionDialog } from './NewMissionDialog';
 import { MissionDetailDialog } from './MissionDetailDialog';
 import { triggerBrowserNotification } from '../lib/api';
+import { buildExecutiveBriefing } from '../../shared/voiceBriefing';
+import { useVoiceBriefingPlayer } from '../lib/voicePlayer';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Missões', icon: CalendarHeart, mobileLabel: 'Missões' },
@@ -34,6 +38,7 @@ const NAV_ITEMS = [
 export function AppShell() {
   const {
     data,
+    selectedDate,
     isOnline,
     fromOfflineCache,
     pendingOutboxCount,
@@ -49,10 +54,20 @@ export function AppShell() {
   } = useWorkspace();
 
   const pinConfigured = Boolean(data?.settings.pinConfigured);
+  const voicePlayer = useVoiceBriefingPlayer();
 
   const location = useLocation();
   const navigate = useNavigate();
   const [alertsOpen, setAlertsOpen] = useState(false);
+
+  const quickBriefing = useMemo(() => {
+    if (!data) return null;
+    return buildExecutiveBriefing({
+      payload: data,
+      selectedDate: selectedDate || data.selectedDate || data.todayIso,
+      mode: voicePlayer.mode,
+    });
+  }, [data, selectedDate, voicePlayer.mode]);
 
   const alerts = data?.liveAlerts || [];
   const todayCount = (data?.appointments || []).filter((a) => a.status !== 'cancelado').length;
@@ -260,6 +275,40 @@ export function AppShell() {
               >
                 <Download size={15} />
                 Instalar
+              </button>
+            ) : null}
+
+            {quickBriefing && voicePlayer.supported ? (
+              <button
+                type="button"
+                id="btn-voice-briefing-top"
+                className={`btn btn--secondary btn--sm ${voicePlayer.status === 'playing' ? 'topbar-voice-btn--speaking' : ''}`}
+                style={{ padding: '0 10px' }}
+                onClick={() => {
+                  if (voicePlayer.status !== 'idle') {
+                    voicePlayer.stopBriefing();
+                  } else {
+                    voicePlayer.startBriefing(quickBriefing.segments, 0);
+                  }
+                }}
+                title={
+                  voicePlayer.status !== 'idle'
+                    ? 'Parar leitura em voz alta'
+                    : 'Ouvir resumo completo da operação em voz alta'
+                }
+                aria-label={
+                  voicePlayer.status !== 'idle'
+                    ? 'Parar leitura em voz alta'
+                    : 'Ouvir resumo do dia em voz alta'
+                }
+              >
+                {voicePlayer.status === 'playing' ? <Square size={13} /> : <Volume2 size={15} />}
+                <span>
+                  {voicePlayer.status === 'playing' ? 'Ouvindo...' : 'Ouvir'}
+                  <span className="topbar__quick-label-full">
+                    {voicePlayer.status === 'playing' ? '' : ' Dia'}
+                  </span>
+                </span>
               </button>
             ) : null}
 
