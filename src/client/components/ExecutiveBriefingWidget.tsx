@@ -25,13 +25,16 @@ import {
   BRIEFING_MODE_META,
   QUICK_ASSISTANT_PROMPTS,
   answerAssistantQuery,
+  buildCompactAiSnapshot,
   buildExecutiveBriefing,
+  type AssistantConversationTurn,
   type AssistantQueryResult,
   type BriefingChapter,
   type BriefingMode,
   type SpokenSegment,
 } from '../../shared/voiceBriefing';
 import { formatBrl } from '../../shared/types';
+import { getAuthHeaders } from '../lib/api';
 import { useVoiceBriefingPlayer, type VoiceRate } from '../lib/voicePlayer';
 import { JarvisOrbCanvas } from './JarvisOrbCanvas';
 
@@ -48,6 +51,8 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
 
   const [queryText, setQueryText] = useState('');
   const [lastReply, setLastReply] = useState<AssistantQueryResult | null>(null);
+  const [isThinking, setIsThinking] = useState(false);
+  const [history, setHistory] = useState<AssistantConversationTurn[]>([]);
 
   const effectiveDate = selectedDate || data?.selectedDate || data?.todayIso || '';
   const cfg = player.assistantConfig;
@@ -134,19 +139,21 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
     }
   };
 
-  const runAssistantQuery = (raw: string) => {
-    const clean = raw.trim();
-    if (!clean) return;
-    const reply = answerAssistantQuery({
-      query: clean,
-      payload: data,
-      selectedDate: effectiveDate,
-      persona: cfg.persona,
-      assistantName: cfg.assistantName,
-      commanderTitle: cfg.commanderTitle,
-    });
+  const finalizeAssistantReply = (cleanQuery: string, reply: AssistantQueryResult) => {
     setLastReply(reply);
-    setQueryText('');
+    setHistory((prev) =>
+      [
+        ...prev,
+        { role: 'user' as const, text: cleanQuery },
+        {
+          role: 'assistant' as const,
+          text: reply.spokenLines.join(' '),
+          focusedPetName: reply.focusedPetName,
+          appointmentId: reply.appointmentId,
+          intent: reply.intent,
+        },
+      ].slice(-6)
+    );
     player.speakCustomSegments(reply.spokenLines, `${cfg.assistantName} · ${reply.title}`);
     if (reply.openNewMission) {
       openNewMission();
@@ -157,11 +164,75 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
     }
   };
 
+  const runAssistantQuery = async (raw: string) => {
+    const clean = raw.trim();
+    if (!clean) return;
+    setQueryText('');
+
+    const localReply = answerAssistantQuery({
+      query: clean,
+      payload: data,
+      selectedDate: effectiveDate,
+      persona: cfg.persona,
+      assistantName: cfg.assistantName,
+      commanderTitle: cfg.commanderTitle,
+      history,
+    });
+
+    // Zero-latency path for direct operational actions (new mission, explicit navigation)
+    if (localReply.openNewMission || localReply.href) {
+      finalizeAssistantReply(clean, localReply);
+      return;
+    }
+
+    setIsThinking(true);
+    let finalReply: AssistantQueryResult = localReply;
+    try {
+      const snapshot = buildCompactAiSnapshot(data, effectiveDate);
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 3800);
+      try {
+        const resp = await fetch('/api/assistant/ask', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...getAuthHeaders(),
+          },
+          body: JSON.stringify({
+            query: clean,
+            selectedDate: effectiveDate,
+            persona: cfg.persona,
+            assistantName: cfg.assistantName,
+            commanderTitle: cfg.commanderTitle,
+            snapshot,
+            localResult: localReply,
+            history,
+          }),
+          signal: controller.signal,
+        });
+        if (resp.ok) {
+          const json = (await resp.json()) as { reply?: AssistantQueryResult };
+          if (json?.reply?.spokenLines?.length) {
+            finalReply = json.reply;
+          }
+        }
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    } catch {
+      finalReply = localReply;
+    } finally {
+      setIsThinking(false);
+    }
+
+    finalizeAssistantReply(clean, finalReply);
+  };
+
   const handleMicCommand = async () => {
     try {
       const spoken = await player.listenForVoiceCommand();
       if (spoken) {
-        runAssistantQuery(spoken);
+        void runAssistantQuery(spoken);
       } else {
         notifyToast('Não captei nenhum comando. Tente falar novamente.');
       }
@@ -361,7 +432,7 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
           className="jarvis-command-form"
           onSubmit={(e) => {
             e.preventDefault();
-            runAssistantQuery(queryText);
+            void runAssistantQuery(queryText);
           }}
         >
           {player.recognitionSupported ? (
@@ -384,17 +455,17 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
             className="jarvis-command-input"
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
-            placeholder={`Pergunte ao ${cfg.assistantName}: "O que falta hoje?" ou "Quem está pronto?"`}
+            placeholder={`Pergunte ao ${cfg.assistantName}: "Como está a Luna?" ou "Melhor horário livre?"`}
             aria-label={`Perguntar ao ${cfg.assistantName}`}
           />
           <button
             type="submit"
             className="btn btn--secondary btn--sm"
-            disabled={!queryText.trim()}
+            disabled={!queryText.trim() || isThinking}
             aria-label="Enviar pergunta ao assistente"
           >
             <Send size={14} />
-            Perguntar
+            {isThinking ? 'Analisando...' : 'Perguntar'}
           </button>
         </form>
 
@@ -404,7 +475,8 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
               key={item.label}
               type="button"
               className="briefing-action-chip"
-              onClick={() => runAssistantQuery(item.query)}
+              onClick={() => void runAssistantQuery(item.query)}
+              disabled={isThinking}
             >
               {item.label}
             </button>
@@ -414,9 +486,14 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
         {lastReply ? (
           <div className="jarvis-reply-card" role="status" aria-live="polite">
             <div className="jarvis-reply-card__head">
-              <strong>
-                {cfg.assistantName} · {lastReply.title}
-              </strong>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <strong>
+                  {cfg.assistantName} · {lastReply.title}
+                </strong>
+                <span className={`jarvis-engine-badge ${lastReply.engineSource === 'workers_ai_llm' ? 'jarvis-engine-badge--llm' : ''}`}>
+                  {lastReply.engineSource === 'workers_ai_llm' ? 'IA Neural' : 'Tático Instantâneo'}
+                </span>
+              </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {lastReply.appointmentId ? (
                   <button
@@ -437,6 +514,21 @@ export function ExecutiveBriefingWidget({ onFilterStage }: ExecutiveBriefingWidg
               </div>
             </div>
             <p className="jarvis-reply-card__text">{lastReply.spokenLines.join(' ')}</p>
+            {lastReply.suggestedFollowUps && lastReply.suggestedFollowUps.length > 0 ? (
+              <div className="jarvis-followups" role="group" aria-label="Sugestões de acompanhamento">
+                {lastReply.suggestedFollowUps.map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    className="jarvis-followup-chip"
+                    disabled={isThinking}
+                    onClick={() => void runAssistantQuery(chip.query)}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>

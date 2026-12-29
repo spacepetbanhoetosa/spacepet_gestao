@@ -413,5 +413,110 @@ describe('assistant personas and bidirectional queries', () => {
     });
     expect(newMission.openNewMission).toBe(true);
   });
+
+  it('answers specific pet, groomer, free-slot, pending-PIX and multi-turn pronoun queries', () => {
+    const payload = makeBasePayload();
+    payload.appointments[0].tutorPhone = '(15) 99999-1234';
+
+    const petDossier = answerAssistantQuery({
+      query: 'Como está a Luna?',
+      payload,
+      selectedDate: '2026-12-28',
+      persona: 'jarvis',
+      nowHour: 10,
+    });
+    expect(petDossier.intent).toBe('ficha_pet');
+    expect(petDossier.appointmentId).toBe('appt-1');
+    expect(petDossier.focusedPetName).toBe('Luna');
+    expect(petDossier.spokenLines.join(' ')).toContain('Mariana');
+
+    const followUpPhone = answerAssistantQuery({
+      query: 'Qual o telefone dela?',
+      payload,
+      selectedDate: '2026-12-28',
+      persona: 'jarvis',
+      nowHour: 10,
+      history: [
+        { role: 'user', text: 'Como está a Luna?' },
+        {
+          role: 'assistant',
+          text: petDossier.spokenLines.join(' '),
+          focusedPetName: 'Luna',
+          appointmentId: 'appt-1',
+          intent: 'ficha_pet',
+        },
+      ],
+    });
+    expect(followUpPhone.intent).toBe('ficha_pet');
+    expect(followUpPhone.spokenLines.join(' ')).toContain('(15) 99999-1234');
+
+    const followUpNeighborhood = answerAssistantQuery({
+      query: 'E qual o bairro dela?',
+      payload,
+      selectedDate: '2026-12-28',
+      persona: 'jarvis',
+      nowHour: 10,
+      history: [
+        {
+          role: 'assistant',
+          text: 'Luna pronta',
+          focusedPetName: 'Luna',
+          appointmentId: 'appt-1',
+        },
+      ],
+    });
+    expect(followUpNeighborhood.spokenLines.join(' ')).toContain('Campolim');
+
+    const groomer = answerAssistantQuery({
+      query: 'Como está a bancada da Camila?',
+      payload,
+      selectedDate: '2026-12-28',
+      persona: 'jarvis',
+      nowHour: 10,
+    });
+    expect(groomer.intent).toBe('equipe_bancada');
+    expect(groomer.spokenLines.join(' ')).toContain('Camila');
+
+    const freeSlots = answerAssistantQuery({
+      query: 'Qual o melhor horário livre hoje?',
+      payload,
+      selectedDate: '2026-12-28',
+      persona: 'jarvis',
+      nowHour: 10,
+    });
+    expect(freeSlots.intent).toBe('horarios_livres');
+    expect(freeSlots.visualSummary).toMatch(/\d{2}:\d{2}–\d{2}:\d{2}/);
+
+    const whoOwes = answerAssistantQuery({
+      query: 'Quem falta pagar hoje?',
+      payload,
+      selectedDate: '2026-12-28',
+      persona: 'jarvis',
+      nowHour: 10,
+    });
+    expect(whoOwes.intent).toBe('caixa_contas');
+    expect(whoOwes.spokenLines.join(' ')).toContain('Luna');
+    expect(whoOwes.spokenLines.join(' ')).toContain('160 reais');
+  });
 });
+
+describe('polishTextForSpeech', () => {
+  it('expands acronyms, BRL amounts, times, abbreviations and visual separators naturally', async () => {
+    const { polishTextForSpeech } = await import('../voiceBriefing');
+    const out = polishTextForSpeech(
+      'J.A.R.V.I.S. · TaxiDog com 2 col. e 1 entr. · PIX R$ 120,50 ~15:30; 1º pacote (3 cr.)'
+    );
+    expect(out).toContain('Járvis');
+    expect(out).toContain('Táxi Dog');
+    expect(out).toContain('2 coletas');
+    expect(out).toContain('1 entrega');
+    expect(out).toContain('Pix 120 reais e 50 centavos');
+    expect(out).toContain('por volta das 15 e 30');
+    expect(out).toContain('primeiro pacote');
+    expect(out).toContain('3 créditos');
+    expect(out).not.toContain('·');
+    expect(out).not.toContain(';');
+  });
+});
+
 

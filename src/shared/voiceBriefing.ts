@@ -24,7 +24,24 @@ export type AssistantQueryIntent =
   | 'amanha_calendario'
   | 'pacotes'
   | 'acao_navegar'
+  | 'ficha_pet'
+  | 'equipe_bancada'
+  | 'horarios_livres'
+  | 'gargalos_riscos'
   | 'resumo_geral';
+
+export interface AssistantFollowUpChip {
+  label: string;
+  query: string;
+}
+
+export interface AssistantConversationTurn {
+  role: 'user' | 'assistant';
+  text: string;
+  focusedPetName?: string;
+  appointmentId?: string;
+  intent?: AssistantQueryIntent;
+}
 
 export interface AssistantQueryResult {
   intent: AssistantQueryIntent;
@@ -35,14 +52,17 @@ export interface AssistantQueryResult {
   appointmentId?: string;
   stageFilter?: 'todos' | 'em_curso' | 'prontos' | 'taxidog';
   openNewMission?: boolean;
+  focusedPetName?: string;
+  suggestedFollowUps?: AssistantFollowUpChip[];
+  engineSource?: 'tactical_nlu' | 'workers_ai_llm';
 }
 
 export const QUICK_ASSISTANT_PROMPTS: Array<{ label: string; query: string }> = [
   { label: 'O que falta hoje?', query: 'O que falta hoje?' },
   { label: 'Quem está pronto?', query: 'Quem está pronto para entrega?' },
+  { label: 'Melhor horário livre', query: 'Qual o melhor horário livre hoje?' },
+  { label: 'Quem falta pagar?', query: 'Quem falta pagar hoje?' },
   { label: 'Recados & Alertas', query: 'Tem recados ou alertas críticos?' },
-  { label: 'Como está o caixa?', query: 'Como está o caixa e as contas?' },
-  { label: 'Agenda de amanhã', query: 'Como está a agenda de amanhã?' },
 ];
 
 export type BriefingChapterId =
@@ -200,7 +220,60 @@ const DOW_LONG_PT = [
   'sábado',
 ];
 
-const MAX_SEGMENT_CHARS = 195;
+const MAX_SEGMENT_CHARS = 235;
+
+export function polishTextForSpeech(raw: string): string {
+  let out = sanitizeText(raw);
+  if (!out) return '';
+
+  // Natural phonetic pronunciation for brand/system acronyms
+  out = out
+    .replace(/\bJ\.A\.R\.V\.I\.S\.?/gi, 'Járvis')
+    .replace(/\bJARVIS\b/gi, 'Járvis')
+    .replace(/\bS\.T\.E\.L\.L\.A\.?/gi, 'Stella')
+    .replace(/\bTaxiDog\b/gi, 'Táxi Dog')
+    .replace(/\bPIX\b/g, 'Pix')
+    .replace(/\bWi-Fi\b/gi, 'uai-fai');
+
+  // Expand BRL values like R$ 120,50 or R$ 85
+  out = out.replace(/R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)(?:,(\d{2}))?/g, (_m, reaisRaw: string, centsRaw?: string) => {
+    const reais = Number(reaisRaw.replace(/\./g, ''));
+    const cents = centsRaw ? Number(centsRaw) : 0;
+    if (!Number.isFinite(reais)) return _m;
+    return formatBrlForSpeech(reais * 100 + cents);
+  });
+
+  // Expand ~HH:mm and bare HH:mm times
+  out = out.replace(/~\s*(\d{1,2}:\d{2})\b/g, (_m, hhmm: string) => `por volta das ${formatTimeForSpeech(hhmm)}`);
+  out = out.replace(/\b(\d{1,2}:\d{2})\b/g, (_m, hhmm: string) => formatTimeForSpeech(hhmm));
+
+  // Expand common compact abbreviations used in cards/HUD
+  out = out
+    .replace(/\b1º(?=[\s.,;:)]|$)/g, 'primeiro')
+    .replace(/\b2º(?=[\s.,;:)]|$)/g, 'segundo')
+    .replace(/\b3º(?=[\s.,;:)]|$)/g, 'terceiro')
+    .replace(/\b1\s+cr\./gi, '1 crédito')
+    .replace(/\bcr\./gi, 'créditos')
+    .replace(/\b1\s+col\./gi, '1 coleta')
+    .replace(/\bcol\./gi, 'coletas')
+    .replace(/\b1\s+entr\./gi, '1 entrega')
+    .replace(/\bentr\./gi, 'entregas')
+    .replace(/\b1\s+pac\./gi, '1 pacote')
+    .replace(/\bpac\./gi, 'pacotes');
+
+  // Turn visual separators into natural breathing pauses
+  out = out
+    .replace(/\s*·\s*/g, ', ')
+    .replace(/\s*—\s*/g, ', ')
+    .replace(/\s*;\s*/g, '. ')
+    .replace(/\s*\/\s*/g, ' ou ')
+    .replace(/,\s*,+/g, ',')
+    .replace(/\.\s*\.+/g, '.')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return out;
+}
 
 function parseIsoUtc(iso: string): Date {
   const safe = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : '2026-12-28';
@@ -582,10 +655,23 @@ export function buildExecutiveBriefing(input: {
     );
   }
 
-  const agendaLineSpoken = dayAppts.map(
-    (appt) =>
-      `Às ${formatTimeForSpeech(appt.scheduledTime)}, ${appt.petName || 'pet'}, de ${appt.tutorName || 'tutor'}, ${summarizeServices(appt)}, com ${appt.groomerName || 'equipe'}, status ${STATUS_META[appt.status].shortLabel}.`
-  );
+  const agendaLineSpoken = dayAppts.map((appt) => {
+    const pet = appt.petName || 'pet';
+    const tutor = appt.tutorName || 'tutor';
+    const svc = summarizeServices(appt);
+    const groomer = appt.groomerName || 'a equipe';
+    const time = formatTimeForSpeech(appt.scheduledTime);
+    if (appt.status === 'pronto') {
+      return `Às ${time}, ${pet}, de ${tutor}, já está pronto aguardando entrega, após ${svc} com ${groomer}.`;
+    }
+    if (appt.status === 'entregue') {
+      return `Às ${time}, ${pet}, de ${tutor}, já concluiu ${svc} com ${groomer} e foi entregue.`;
+    }
+    if (appt.status === 'banho' || appt.status === 'secagem' || appt.status === 'checkin') {
+      return `Às ${time}, ${pet}, de ${tutor}, está em ${STATUS_META[appt.status].shortLabel} para ${svc} com ${groomer}.`;
+    }
+    return `Às ${time}, ${pet}, de ${tutor}, agendado para ${svc} com ${groomer}.`;
+  });
 
   const clientesSeverity: BriefingChapter['severity'] =
     unreadMessagesCount > 0 || urgentPetItems.some((u) => u.severity === 'urgente')
@@ -1203,6 +1289,143 @@ function normalizePtQuery(raw: string): string {
     .toLowerCase();
 }
 
+function parseHhMm(hhmm?: string | null): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(sanitizeText(hhmm));
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return null;
+  }
+  return h * 60 + min;
+}
+
+function formatMinutesHhMm(totalMin: number): string {
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function computeFreeSlotWindows(
+  appointments: Appointment[],
+  groomerCount: number
+): Array<{ start: string; end: string; capacityLeft: number }> {
+  const active = appointments.filter((a) => a.status !== 'cancelado' && a.status !== 'entregue');
+  const cap = Math.max(1, groomerCount);
+  const dayStart = 8 * 60;
+  const dayEnd = 18 * 60;
+  const step = 30;
+  const freeBlocks: Array<{ start: number; end: number; capacityLeft: number }> = [];
+
+  for (let t = dayStart; t < dayEnd; t += step) {
+    const slotEnd = t + step;
+    let busy = 0;
+    for (const a of active) {
+      const aStart = parseHhMm(a.scheduledTime);
+      const aEnd = parseHhMm(a.estimatedEndTime) ?? (aStart !== null ? aStart + Math.max(30, a.durationMinutes || 60) : null);
+      if (aStart !== null && aEnd !== null && aStart < slotEnd && aEnd > t) {
+        busy += 1;
+      }
+    }
+    const left = cap - busy;
+    if (left > 0) {
+      const last = freeBlocks[freeBlocks.length - 1];
+      if (last && last.end === t && last.capacityLeft === left) {
+        last.end = slotEnd;
+      } else {
+        freeBlocks.push({ start: t, end: slotEnd, capacityLeft: left });
+      }
+    }
+  }
+
+  return freeBlocks
+    .filter((b) => b.end - b.start >= 60)
+    .map((b) => ({
+      start: formatMinutesHhMm(b.start),
+      end: formatMinutesHhMm(b.end),
+      capacityLeft: b.capacityLeft,
+    }));
+}
+
+function findMatchingToken(q: string, candidate?: string | null): boolean {
+  const norm = normalizePtQuery(candidate || '');
+  if (norm.length < 2) return false;
+  const escaped = norm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (new RegExp(`\\b${escaped}\\b`).test(q)) return true;
+  const firstToken = norm.split(' ')[0];
+  if (firstToken.length >= 3) {
+    const firstEsc = firstToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`\\b${firstEsc}\\b`).test(q)) return true;
+  }
+  return false;
+}
+
+function getLastFocusedPet(history?: AssistantConversationTurn[]): string | undefined {
+  if (!history || history.length === 0) return undefined;
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].focusedPetName) return history[i].focusedPetName;
+  }
+  return undefined;
+}
+
+function formatPaymentLabelPt(status: Appointment['paymentStatus'], method: Appointment['paymentMethod']): string {
+  if (status === 'pago') return `pago via ${method === 'pix' ? 'Pix' : method}`;
+  if (status === 'pacote') return 'coberto por pacote';
+  return `pagamento pendente (${method === 'pix' ? 'Pix' : method})`;
+}
+
+export function buildCompactAiSnapshot(
+  payload: ExecutiveBriefingPayload,
+  selectedDate: string
+): string {
+  const brief = buildExecutiveBriefing({
+    payload,
+    selectedDate,
+    mode: 'completo',
+    persona: 'direto',
+  });
+  const dayAppts = (payload.appointments || [])
+    .filter((a) => a.status !== 'cancelado')
+    .sort((a, b) => (a.scheduledTime || '').localeCompare(b.scheduledTime || ''));
+  const freeWindows = computeFreeSlotWindows(dayAppts, payload.settings?.groomers?.length || 1);
+
+  const apptLines = dayAppts.slice(0, 18).map((a) => {
+    const alerts = (a.petHealthAlerts || []).filter(Boolean).join(', ');
+    const care = [
+      a.perfumeLevel === 0 ? 'sem perfume' : '',
+      alerts,
+      a.petSoloRideRequired ? 'solo TaxiDog' : '',
+      (a.unreadTutorMessages || 0) > 0 ? `${a.unreadTutorMessages} msg tutor` : '',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+    return `- ${a.scheduledTime}-${a.estimatedEndTime || ''} ${a.petName || 'Pet'} (tutor ${a.tutorName || 'Tutor'}, ${a.tutorNeighborhood || 's/bairro'}, tel ${a.tutorPhone || 'n/d'}) | ${STATUS_META[a.status].shortLabel} | ${a.groomerName || 'equipe'} | ${summarizeServices(a)} | ${formatBrl(a.totalCents)} (${a.paymentStatus}/${a.paymentMethod})${care ? ` | ${care}` : ''}`;
+  });
+
+  const pendingExpenses = (payload.financialEntries || [])
+    .filter((e) => e.type === 'despesa' && e.status === 'pendente')
+    .slice(0, 6)
+    .map((e) => `${e.title}: ${formatBrl(e.amountCents)} (vence ${e.dueDate})`);
+
+  const subAlerts = (payload.subscriptions || [])
+    .filter((s) => s.status !== 'encerrado' && (s.status !== 'ativo' || s.totalCredits - s.usedCredits <= 1 || s.paymentStatus === 'pendente'))
+    .slice(0, 6)
+    .map((s) => `${s.petName || 'Pet'}: ${s.totalCredits - s.usedCredits} cr. (${s.status}, ${s.paymentStatus})`);
+
+  const parts = [
+    `Loja: ${payload.settings?.shopName || 'SpacePet'} | Gestora: ${payload.settings?.ceoName || 'Valéria'} | Data: ${selectedDate} (${brief.dateLabel}) | Equipe: ${(payload.settings?.groomers || []).join(', ') || 'Valéria'}`,
+    `Resumo: ${brief.headlineStats.totalCount} pets (${brief.headlineStats.remainingCount} a iniciar, ${brief.headlineStats.inProgressCount} bancada, ${brief.headlineStats.readyCount} prontos, ${brief.headlineStats.deliveredCount} entregues) | Término prev.: ${brief.headlineStats.estimatedFinishTime || 'n/d'}`,
+    `Caixa dia: confirmado ${formatBrl(brief.headlineStats.confirmedRevenueCents)} | a receber ${formatBrl(brief.headlineStats.pendingReceivablesCents)} | despesas 3 dias: ${formatBrl(brief.headlineStats.dueExpensesCents)}`,
+    `TaxiDog pendente: ${brief.headlineStats.pendingTaxiPickups} coletas, ${brief.headlineStats.pendingTaxiDropoffs} entregas | Recados não lidos: ${brief.headlineStats.unreadMessagesCount} | Amanhã: ${brief.headlineStats.tomorrowCount} pets`,
+    `Janelas livres (08h-18h): ${freeWindows.slice(0, 4).map((w) => `${w.start}-${w.end} (${w.capacityLeft} vaga)`).join(', ') || 'agenda cheia'}`,
+    apptLines.length > 0 ? `Agenda do dia:\n${apptLines.join('\n')}` : 'Agenda do dia: vazia',
+    pendingExpenses.length > 0 ? `Contas pendentes: ${pendingExpenses.join('; ')}` : 'Contas pendentes: nenhuma',
+    subAlerts.length > 0 ? `Pacotes em atenção: ${subAlerts.join('; ')}` : 'Pacotes em atenção: nenhum',
+  ];
+
+  return parts.join('\n').slice(0, 3400);
+}
+
 export function answerAssistantQuery(input: {
   query: string;
   payload: ExecutiveBriefingPayload;
@@ -1211,6 +1434,7 @@ export function answerAssistantQuery(input: {
   assistantName?: string;
   commanderTitle?: string;
   nowHour?: number;
+  history?: AssistantConversationTurn[];
 }): AssistantQueryResult {
   const q = normalizePtQuery(input.query);
   const briefing = buildExecutiveBriefing({
@@ -1231,12 +1455,14 @@ export function answerAssistantQuery(input: {
         : '';
 
   const wantsNavigate = /\b(abrir|abra|ir para|mostrar tela|navegar|acessar)\b/.test(q);
+  const dayAppts = (input.payload.appointments || []).filter((a) => a.status !== 'cancelado');
   const operacaoCh = briefing.chapters.find((c) => c.id === 'operacao')!;
   const clientesCh = briefing.chapters.find((c) => c.id === 'clientes_alertas')!;
   const taxiCh = briefing.chapters.find((c) => c.id === 'taxidog')!;
   const caixaCh = briefing.chapters.find((c) => c.id === 'caixa_pacotes')!;
   const calendarioCh = briefing.chapters.find((c) => c.id === 'calendario')!;
 
+  // 1. Direct operational action: Launch new appointment
   if (/\b(lancar missao|novo agendamento|agendar pet|nova missao|marcar banho)\b/.test(q)) {
     return {
       intent: 'acao_navegar',
@@ -1244,9 +1470,228 @@ export function answerAssistantQuery(input: {
       spokenLines: [`${prefix}Abrindo o lançamento rápido de nova missão agora.`],
       visualSummary: 'Abrindo o formulário de novo agendamento.',
       openNewMission: true,
+      engineSource: 'tactical_nlu',
     };
   }
 
+  // 2. Entity & multi-turn pronoun resolution (Pet / Tutor dossier)
+  const usesPronoun = /\b(ele|ela|dele|dela|esse pet|essa pet|ficha dele|ficha dela|telefone dele|telefone dela|bairro dele|bairro dela|ja pagou|abre a ficha|abrir ficha)\b/.test(q);
+  const isSpecificEntityQuestion =
+    /\b(como esta|ficha|telefone|whatsapp|contato|bairro|endereco|ja chegou|ja pagou|deve|pendente|alergia|perfume|cuidado|horario|tosadora|status|quem e|pacote|onde esta|abrir)\b/.test(q) ||
+    usesPronoun;
+
+  let matchedAppt = dayAppts.find(
+    (a) => findMatchingToken(q, a.petName) || findMatchingToken(q, a.tutorName)
+  );
+  if (!matchedAppt && usesPronoun) {
+    const lastPet = getLastFocusedPet(input.history);
+    if (lastPet) {
+      matchedAppt = dayAppts.find((a) => findMatchingToken(normalizePtQuery(lastPet), a.petName));
+    }
+  }
+
+  if (matchedAppt && isSpecificEntityQuestion && !/\b(quem falta pagar|quem esta pronto)\b/.test(q)) {
+    const petName = matchedAppt.petName || 'Pet';
+    const tutorName = matchedAppt.tutorName || 'Tutor';
+    const statusLabel = STATUS_META[matchedAppt.status].shortLabel;
+    const payLabel = formatPaymentLabelPt(matchedAppt.paymentStatus, matchedAppt.paymentMethod);
+    const alerts = (matchedAppt.petHealthAlerts || []).filter(Boolean);
+    const extraParts: string[] = [];
+    if (matchedAppt.perfumeLevel === 0) extraParts.push('zero perfume');
+    if (alerts.length > 0) extraParts.push(`alerta de ${alerts.join(', ')}`);
+    if (matchedAppt.petSoloRideRequired) extraParts.push('viagem solo no Táxi Dog');
+    if ((matchedAppt.unreadTutorMessages || 0) > 0) {
+      extraParts.push(`${pluralize(matchedAppt.unreadTutorMessages || 0, 'recado não lido', 'recados não lidos')}`);
+    }
+
+    const lines: string[] = [];
+    if (/\b(telefone|whatsapp|contato|numero|ligar)\b/.test(q)) {
+      const phone = matchedAppt.tutorPhone || 'não cadastrado';
+      lines.push(`${prefix}O contato de ${tutorName}, responsável por ${petName}, é ${phone}.`);
+    } else if (/\b(bairro|endereco|mora|rota)\b/.test(q)) {
+      lines.push(`${prefix}${petName} é do bairro ${matchedAppt.tutorNeighborhood || 'não informado'}, com tutor ${tutorName}.`);
+    } else if (/\b(pagou|pagamento|pix|deve|valor|preco)\b/.test(q)) {
+      lines.push(`${prefix}O atendimento de ${petName} soma ${formatBrlForSpeech(matchedAppt.totalCents)} e está com ${payLabel}.`);
+    } else {
+      lines.push(
+        `${prefix}${petName}, de ${tutorName}, está em ${statusLabel}, agendado para ${formatTimeForSpeech(matchedAppt.scheduledTime)} com ${matchedAppt.groomerName || 'a equipe'}, realizando ${summarizeServices(matchedAppt)}.`
+      );
+      lines.push(`Valor de ${formatBrlForSpeech(matchedAppt.totalCents)}, ${payLabel}.`);
+      if (extraParts.length > 0) {
+        lines.push(`Atenção especial: ${extraParts.join(', ')}.`);
+      }
+    }
+
+    return {
+      intent: 'ficha_pet',
+      title: `Dossiê · ${petName}`,
+      spokenLines: lines,
+      visualSummary: `${statusLabel} · ${matchedAppt.scheduledTime} · ${formatBrl(matchedAppt.totalCents)} (${matchedAppt.paymentStatus})`,
+      appointmentId: matchedAppt.id,
+      focusedPetName: petName,
+      suggestedFollowUps: [
+        { label: `Telefone de ${tutorName.split(' ')[0]}`, query: `Qual o telefone do tutor de ${petName}?` },
+        { label: `${petName} já pagou?`, query: `${petName} já pagou?` },
+        { label: `Bairro de ${petName}`, query: `Qual o bairro de ${petName}?` },
+      ],
+      engineSource: 'tactical_nlu',
+    };
+  }
+
+  // Fallback entity lookup in full pet / tutor / tomorrow lists when not in today's appointments
+  if (!matchedAppt && (isSpecificEntityQuestion || q.split(/\s+/).length <= 5)) {
+    const matchedPet = (input.payload.pets || []).find((p) => findMatchingToken(q, p.name));
+    const matchedTomorrow = (input.payload.financeAppointments || []).find(
+      (a) => a.status !== 'cancelado' && findMatchingToken(q, a.petName)
+    );
+    if (matchedTomorrow) {
+      const petName = matchedTomorrow.petName || 'Pet';
+      return {
+        intent: 'ficha_pet',
+        title: `Agenda · ${petName}`,
+        spokenLines: [
+          `${prefix}${petName}, de ${matchedTomorrow.tutorName || 'tutor'}, está agendado para ${formatDateHumanPt(matchedTomorrow.scheduledDate, input.payload.todayIso)} às ${formatTimeForSpeech(matchedTomorrow.scheduledTime)}, com ${matchedTomorrow.groomerName || 'a equipe'}.`,
+        ],
+        visualSummary: `${matchedTomorrow.scheduledDate} · ${matchedTomorrow.scheduledTime} · ${formatBrl(matchedTomorrow.totalCents)}`,
+        focusedPetName: petName,
+        engineSource: 'tactical_nlu',
+      };
+    }
+    if (matchedPet) {
+      const sub = (input.payload.subscriptions || []).find((s) => s.petId === matchedPet.id && s.status !== 'encerrado');
+      const subInfo = sub
+        ? `Possui pacote ${sub.planName} com ${Math.max(0, sub.totalCredits - sub.usedCredits)} créditos restantes.`
+        : 'Sem pacote ativo no momento.';
+      return {
+        intent: 'ficha_pet',
+        title: `Cadastro · ${matchedPet.name}`,
+        spokenLines: [
+          `${prefix}${matchedPet.name} (${matchedPet.breed}) não tem horário marcado nesta data, mas consta no cadastro da tutora ou tutor ${matchedPet.tutorName || 'não informado'}. ${subInfo}`,
+        ],
+        visualSummary: `${matchedPet.breed} · ${matchedPet.tutorNeighborhood || 'Sorocaba'}`,
+        focusedPetName: matchedPet.name,
+        suggestedFollowUps: [
+          { label: 'Agendar encaixe', query: 'Qual o melhor horário livre hoje?' },
+        ],
+        engineSource: 'tactical_nlu',
+      };
+    }
+  }
+
+  // 3. Groomer / team workbench workload
+  const groomerNames = Array.from(
+    new Set([
+      ...(input.payload.settings?.groomers || []),
+      ...dayAppts.map((a) => sanitizeText(a.groomerName)).filter(Boolean),
+    ])
+  );
+  const matchedGroomer = groomerNames.find((g) => findMatchingToken(q, g));
+  if (
+    matchedGroomer &&
+    /\b(bancada|agenda|quantos|pets|carga|livre|atendendo|trabalhando|com a|com o|da|do)\b/.test(q)
+  ) {
+    const mine = dayAppts.filter((a) => normalizePtQuery(a.groomerName) === normalizePtQuery(matchedGroomer));
+    const done = mine.filter((a) => a.status === 'entregue' || a.status === 'pronto').length;
+    const active = mine.filter((a) => ['checkin', 'banho', 'secagem'].includes(a.status)).length;
+    const queued = mine.filter((a) => ['agendado', 'embarque'].includes(a.status)).length;
+    const totalMin = mine.reduce((sum, a) => sum + (a.durationMinutes || 60), 0);
+    const hours = (totalMin / 60).toFixed(1).replace('.', ',');
+    const summary =
+      mine.length === 0
+        ? `${matchedGroomer} ainda não tem atendimentos atribuídos nesta data e está disponível para encaixes.`
+        : `${matchedGroomer} está com ${pluralize(mine.length, 'atendimento', 'atendimentos')} (${hours} horas estimadas): ${active} em bancada, ${queued} a iniciar e ${done} prontos ou entregues.`;
+    return {
+      intent: 'equipe_bancada',
+      title: `Bancada · ${matchedGroomer}`,
+      spokenLines: [`${prefix}${summary}`],
+      visualSummary: `${mine.length} pets · ${active} em bancada · ${queued} a iniciar`,
+      suggestedFollowUps: [
+        { label: 'Horários livres hoje', query: 'Qual o melhor horário livre hoje?' },
+      ],
+      engineSource: 'tactical_nlu',
+    };
+  }
+  if (/\b(quem esta mais livre|carga da equipe|equipe|tosadoras|bancadas)\b/.test(q)) {
+    const counts = groomerNames.map((g) => ({
+      name: g,
+      count: dayAppts.filter((a) => normalizePtQuery(a.groomerName) === normalizePtQuery(g) && a.status !== 'entregue').length,
+    }));
+    counts.sort((a, b) => a.count - b.count);
+    const desc = counts.map((c) => `${c.name} com ${c.count}`).join(', ');
+    return {
+      intent: 'equipe_bancada',
+      title: 'Carga da Equipe',
+      spokenLines: [
+        `${prefix}${counts.length > 0 ? `Distribuição ativa na bancada: ${desc}. A opção mais tranquila agora é ${counts[0].name}.` : 'Ainda não há profissionais cadastrados para hoje.'}`,
+      ],
+      visualSummary: desc || 'Sem carga ativa',
+      engineSource: 'tactical_nlu',
+    };
+  }
+
+  // 4. Free slot radar & walk-in encaixes
+  if (/\b(horario livre|horarios livres|melhor horario|tem vaga|vaga hoje|encaixe hoje|livre a tarde|livre de manha|disponibilidade|janela livre)\b/.test(q)) {
+    const windows = computeFreeSlotWindows(dayAppts, input.payload.settings?.groomers?.length || 1);
+    const afternoonOnly = /\btarde\b/.test(q);
+    const morningOnly = /\bmanha\b/.test(q);
+    const filtered = windows.filter((w) => {
+      const startMin = parseHhMm(w.start) ?? 0;
+      if (afternoonOnly) return startMin >= 12 * 60;
+      if (morningOnly) return startMin < 12 * 60;
+      return true;
+    });
+    const chosen = (filtered.length > 0 ? filtered : windows).slice(0, 3);
+    const spoken =
+      chosen.length === 0
+        ? `${prefix}A agenda entre 8 e 18 horas está totalmente ocupada nesta data. Recomendo consultar amanhã.`
+        : `${prefix}As melhores janelas livres hoje são: ${chosen.map((w) => `das ${formatTimeForSpeech(w.start)} às ${formatTimeForSpeech(w.end)}`).join(', ')}.`;
+    return {
+      intent: 'horarios_livres',
+      title: 'Radar de Horários Livres',
+      spokenLines: [spoken],
+      visualSummary:
+        chosen.length > 0
+          ? chosen.map((w) => `${w.start}–${w.end} (${w.capacityLeft} vaga)`).join(' · ')
+          : 'Agenda cheia (08h–18h)',
+      suggestedFollowUps: [
+        { label: 'Lançar nova missão', query: 'Lançar missão agora' },
+        { label: 'Agenda de amanhã', query: 'Como está a agenda de amanhã?' },
+      ],
+      engineSource: 'tactical_nlu',
+    };
+  }
+
+  // 5. Bottlenecks & immediate priorities
+  if (/\b(prioridade|gargalo|gargalos|atraso|risco|urgente|o que fazer primeiro)\b/.test(q)) {
+    const issues: string[] = [];
+    if (briefing.headlineStats.unreadMessagesCount > 0) {
+      issues.push(`${pluralize(briefing.headlineStats.unreadMessagesCount, 'recado não lido', 'recados não lidos')} na sala de espera`);
+    }
+    if (briefing.headlineStats.readyCount > 0) {
+      const readyPets = joinNaturalList(dayAppts.filter((a) => a.status === 'pronto').map((a) => a.petName || 'pet'));
+      issues.push(`liberar ${readyPets}, já prontos para retirada ou entrega`);
+    }
+    if (briefing.headlineStats.pendingReceivablesCents > 0) {
+      issues.push(`acompanhar ${formatBrlForSpeech(briefing.headlineStats.pendingReceivablesCents)} pendentes a receber`);
+    }
+    if (briefing.headlineStats.criticalCareCount > 0) {
+      issues.push(`${pluralize(briefing.headlineStats.criticalCareCount, 'cuidado especial', 'cuidados especiais')} na bancada`);
+    }
+    const text =
+      issues.length > 0
+        ? `${prefix}Prioridades imediatas da operação: ${joinNaturalList(issues, 4)}.`
+        : `${prefix}Operação fluindo sem gargalos críticos neste momento.`;
+    return {
+      intent: 'gargalos_riscos',
+      title: 'Prioridades & Gargalos',
+      spokenLines: [text],
+      visualSummary: issues.join(' · ') || 'Fluxo limpo e sem gargalos',
+      stageFilter: briefing.headlineStats.readyCount > 0 ? 'prontos' : 'em_curso',
+      engineSource: 'tactical_nlu',
+    };
+  }
+
+  // 6. Ready pets
   if (/\b(pronto|entregar|retirada|pouso|terminou|finalizado)\b/.test(q)) {
     const readyCount = briefing.headlineStats.readyCount;
     const readyLine =
@@ -1254,15 +1699,20 @@ export function answerAssistantQuery(input: {
         ? operacaoCh.spokenSentences.find((s) => /pronto/i.test(s)) ||
           `Temos ${pluralize(readyCount, 'pet pronto', 'pets prontos')} aguardando retirada ou entrega.`
         : 'No momento não há nenhum pet pronto aguardando retirada.';
+    const firstReady = dayAppts.find((a) => a.status === 'pronto');
     return {
       intent: 'prontos',
       title: 'Pets Prontos',
       spokenLines: [`${prefix}${readyLine}`],
       visualSummary: readyLine,
       stageFilter: readyCount > 0 ? 'prontos' : 'todos',
+      appointmentId: firstReady?.id,
+      focusedPetName: firstReady?.petName,
+      engineSource: 'tactical_nlu',
     };
   }
 
+  // 7. Alerts & waiting-room messages
   if (/\b(recado|mensagem|chat|sala de espera|alerta|perfume|alergia|saude|cuidado|especial)\b/.test(q)) {
     const lines = clientesCh.spokenSentences.slice(0, 3);
     const firstUrgent = briefing.urgentPetItems[0];
@@ -1272,10 +1722,56 @@ export function answerAssistantQuery(input: {
       spokenLines: [`${prefix}${lines[0] || 'Nenhum alerta crítico pendente.'}`, ...lines.slice(1)],
       visualSummary: clientesCh.headline,
       appointmentId: firstUrgent?.appointmentId,
+      focusedPetName: firstUrgent?.petName,
+      engineSource: 'tactical_nlu',
     };
   }
 
-  if (/\b(caixa|financeiro|dinheiro|faturamento|receber|pix|conta|contas|despesa|pagar)\b/.test(q)) {
+  // 8. Detailed finance & "who owes PIX"
+  if (/\b(caixa|financeiro|dinheiro|faturamento|receber|pix|conta|contas|despesa|pagar|ticket medio|lucro|devendo|falta pagar)\b/.test(q)) {
+    const pendingAppts = dayAppts.filter((a) => a.paymentStatus === 'pendente');
+    const avgTicketCents =
+      dayAppts.length > 0
+        ? Math.round(dayAppts.reduce((sum, a) => sum + (a.totalCents || 0), 0) / dayAppts.length)
+        : 0;
+    const netProjectedCents =
+      briefing.headlineStats.confirmedRevenueCents +
+      briefing.headlineStats.pendingReceivablesCents -
+      briefing.headlineStats.dueExpensesCents;
+
+    if (/\b(quem|falta pagar|devendo)\b/.test(q)) {
+      const pendingLine =
+        pendingAppts.length > 0
+          ? `Faltam pagar hoje: ${pendingAppts
+              .slice(0, 5)
+              .map((a) => `${a.petName || 'pet'} (${formatBrlForSpeech(a.totalCents)})`)
+              .join(', ')}. Totalizando ${formatBrlForSpeech(briefing.headlineStats.pendingReceivablesCents)}.`
+          : 'Todos os atendimentos agendados para hoje já estão pagos ou cobertos por pacote.';
+      return {
+        intent: 'caixa_contas',
+        title: 'Pagamentos Pendentes',
+        spokenLines: [`${prefix}${pendingLine}`],
+        visualSummary: `${pendingAppts.length} pendência(s) · ${formatBrl(briefing.headlineStats.pendingReceivablesCents)}`,
+        href: wantsNavigate ? '/financeiro' : undefined,
+        appointmentId: pendingAppts[0]?.id,
+        focusedPetName: pendingAppts[0]?.petName,
+        engineSource: 'tactical_nlu',
+      };
+    }
+
+    if (/\b(ticket|lucro|margem|saldo)\b/.test(q)) {
+      return {
+        intent: 'caixa_contas',
+        title: 'Ticket & Projeção Líquida',
+        spokenLines: [
+          `${prefix}Ticket médio de hoje em ${formatBrlForSpeech(avgTicketCents)}. Receita total prevista menos contas de 3 dias projeta saldo operacional de ${formatBrlForSpeech(netProjectedCents)}.`,
+        ],
+        visualSummary: `Ticket ${formatBrl(avgTicketCents)} · Saldo prev. ${formatBrl(netProjectedCents)}`,
+        href: wantsNavigate ? '/financeiro' : undefined,
+        engineSource: 'tactical_nlu',
+      };
+    }
+
     const lines = caixaCh.spokenSentences.slice(0, 3);
     return {
       intent: 'caixa_contas',
@@ -1283,9 +1779,15 @@ export function answerAssistantQuery(input: {
       spokenLines: [`${prefix}${lines[0]}`, ...lines.slice(1)],
       visualSummary: caixaCh.headline,
       href: wantsNavigate ? '/financeiro' : undefined,
+      suggestedFollowUps:
+        pendingAppts.length > 0
+          ? [{ label: 'Quem falta pagar?', query: 'Quem falta pagar hoje?' }]
+          : [{ label: 'Ticket médio', query: 'Qual nosso ticket médio e lucro?' }],
+      engineSource: 'tactical_nlu',
     };
   }
 
+  // 9. TaxiDog routes
   if (/\b(taxi|rota|rotas|coleta|buscar|levar|motorista|van)\b/.test(q)) {
     const lines = taxiCh.spokenSentences.slice(0, 3);
     return {
@@ -1295,19 +1797,23 @@ export function answerAssistantQuery(input: {
       visualSummary: taxiCh.headline,
       stageFilter: !wantsNavigate ? 'taxidog' : undefined,
       href: wantsNavigate ? '/rotas' : undefined,
+      engineSource: 'tactical_nlu',
     };
   }
 
-  if (/\b(amanha|semana|calendario|agenda livre|encaixe|proximos dias)\b/.test(q)) {
+  // 10. Tomorrow & calendar
+  if (/\b(amanha|semana|calendario|proximos dias)\b/.test(q)) {
     const lines = calendarioCh.spokenSentences.slice(0, 3);
     return {
       intent: 'amanha_calendario',
       title: 'Calendário & Amanhã',
       spokenLines: [`${prefix}${lines[0]}`, ...lines.slice(1)],
       visualSummary: calendarioCh.headline,
+      engineSource: 'tactical_nlu',
     };
   }
 
+  // 11. Packages
   if (/\b(pacote|pacotes|clube|assinatura|credito|renovacao|vencer)\b/.test(q)) {
     const pkgBullet =
       caixaCh.visualBullets.find((b) => /pacote/i.test(b)) ||
@@ -1321,9 +1827,11 @@ export function answerAssistantQuery(input: {
       spokenLines: [`${prefix}${pkgSpoken}`],
       visualSummary: pkgBullet,
       href: wantsNavigate ? '/pacotes' : undefined,
+      engineSource: 'tactical_nlu',
     };
   }
 
+  // 12. Status / remaining queue
   if (/\b(falta|faltam|pendente|fila|proximo|bancada|status|andamento|resumo)\b/.test(q)) {
     const lines = operacaoCh.spokenSentences.slice(0, 3);
     return {
@@ -1332,6 +1840,11 @@ export function answerAssistantQuery(input: {
       spokenLines: [`${prefix}${lines[0] || 'Agenda vazia para esta data.'}`, ...lines.slice(1)],
       visualSummary: operacaoCh.headline,
       stageFilter: briefing.headlineStats.remainingCount > 0 ? 'em_curso' : undefined,
+      suggestedFollowUps: [
+        { label: 'Horários livres hoje', query: 'Qual o melhor horário livre hoje?' },
+        { label: 'Prioridades agora', query: 'Qual a prioridade agora?' },
+      ],
+      engineSource: 'tactical_nlu',
     };
   }
 
@@ -1349,6 +1862,11 @@ export function answerAssistantQuery(input: {
     title: 'Resumo Geral da Estação',
     spokenLines: quickBriefing.segments.map((s) => s.text),
     visualSummary: `${operacaoCh.headline} · ${caixaCh.headline}`,
+    suggestedFollowUps: [
+      { label: 'Melhor horário livre', query: 'Qual o melhor horário livre hoje?' },
+      { label: 'Quem falta pagar?', query: 'Quem falta pagar hoje?' },
+    ],
+    engineSource: 'tactical_nlu',
   };
 }
 

@@ -1,13 +1,22 @@
 import { useSyncExternalStore } from 'react';
 import {
+  CLOUD_NEURAL_VOICES,
   DEFAULT_ASSISTANT_CONFIG,
+  resolveCloudVoiceId,
   type AssistantConfig,
   type AssistantVoiceEngine,
+  type CloudVoiceId,
   type PiperVoiceId,
 } from '../../shared/types';
-import type { BriefingChapterId, BriefingMode, SpokenSegment } from '../../shared/voiceBriefing';
+import {
+  polishTextForSpeech,
+  type BriefingChapterId,
+  type BriefingMode,
+  type SpokenSegment,
+} from '../../shared/voiceBriefing';
 import { getAuthHeaders } from './api';
 import {
+  decodeAudioDataBuffer,
   playAudioBufferDsp,
   playJarvisChime,
   type DspPlaybackHandle,
@@ -86,6 +95,14 @@ function sanitizeLocalAssistantConfig(raw: Partial<AssistantConfig> | null | und
   const input = raw || {};
   const rateNum = Number(input.rate);
   const pitchNum = Number(input.pitch);
+  const cloudVoiceId = resolveCloudVoiceId(input);
+  const acousticProfile =
+    input.acousticProfile === 'jarvis_hud' ||
+    input.acousticProfile === 'cinema_commercial' ||
+    input.acousticProfile === 'studio_warm' ||
+    input.acousticProfile === 'pure'
+      ? input.acousticProfile
+      : DEFAULT_ASSISTANT_CONFIG.acousticProfile;
   return {
     ...DEFAULT_ASSISTANT_CONFIG,
     ...input,
@@ -99,13 +116,12 @@ function sanitizeLocalAssistantConfig(raw: Partial<AssistantConfig> | null | und
       input.engine === 'browser_native'
         ? input.engine
         : DEFAULT_ASSISTANT_CONFIG.engine,
-    acousticProfile:
-      input.acousticProfile === 'jarvis_hud' ||
-      input.acousticProfile === 'studio_warm' ||
-      input.acousticProfile === 'pure'
-        ? input.acousticProfile
-        : DEFAULT_ASSISTANT_CONFIG.acousticProfile,
-    cloudLangVariant: input.cloudLangVariant === 'pt-PT' ? 'pt-PT' : 'pt-BR',
+    cloudVoiceId,
+    acousticProfile,
+    cloudLangVariant:
+      cloudVoiceId === 'duarte_portugal_hd' || input.cloudLangVariant === 'pt-PT'
+        ? 'pt-PT'
+        : 'pt-BR',
     rate: Number.isFinite(rateNum)
       ? Math.min(1.5, Math.max(0.9, rateNum))
       : DEFAULT_ASSISTANT_CONFIG.rate,
@@ -188,7 +204,9 @@ function engineShortLabel(
   cfg: AssistantConfig
 ): string {
   if (engine === 'cloud_neural') {
-    return cfg.cloudLangVariant === 'pt-PT' ? 'Neural Cloud (PT)' : 'Neural Cloud HD';
+    const voice = CLOUD_NEURAL_VOICES.find((v) => v.id === cfg.cloudVoiceId);
+    const shortName = voice ? voice.label.split(' ')[0] : 'Neural';
+    return `${shortName} HD · 24 kHz`;
   }
   if (engine === 'piper_local') {
     const meta = PIPER_PT_VOICES.find((v) => v.id === cfg.piperVoiceId);
@@ -226,8 +244,15 @@ let activeRecognition: { stop: () => void; abort: () => void } | null = null;
 let runGeneration = 0;
 let hooksInitialized = false;
 
-// Cache in-memory prefetched audio buffers for the next sentence in the same briefing
-const cloudBufferCache = new Map<string, Promise<ArrayBuffer>>();
+interface CloudNeuralEntry {
+  rawBuffer: ArrayBuffer;
+  decoded: AudioBuffer | null;
+  nativeProsodyApplied: boolean;
+  usedVoiceLabel: string;
+}
+
+// Cache in-memory prefetched + pre-decoded audio buffers for gapless briefing transitions
+const cloudBufferCache = new Map<string, Promise<CloudNeuralEntry>>();
 
 function emit() {
   for (const listener of listeners) listener();
@@ -284,16 +309,35 @@ function cancelActivePlaybackOnly() {
   activeUtterance = null;
 }
 
-function fetchCloudNeuralBuffer(
-  text: string,
-  tl: 'pt-BR' | 'pt-PT',
+function resolveVoiceShortLabel(voiceIdHeader: string | null, fallbackCfg: AssistantConfig): string {
+  if (voiceIdHeader) {
+    const found = CLOUD_NEURAL_VOICES.find((v) => v.id === voiceIdHeader);
+    if (found) return `${found.label.split(' ')[0]} HD · 24 kHz`;
+  }
+  return engineShortLabel('cloud_neural', fallbackCfg);
+}
+
+function fetchCloudNeuralEntry(
+  rawText: string,
+  cfg: AssistantConfig,
   signal?: AbortSignal
-): Promise<ArrayBuffer> {
-  const key = `${tl}::${text}`;
+): Promise<CloudNeuralEntry> {
+  const polished = polishTextForSpeech(rawText).slice(0, 340);
+  const voiceId: CloudVoiceId = resolveCloudVoiceId(cfg);
+  const rateKey = cfg.rate.toFixed(2);
+  const pitchKey = cfg.pitch.toFixed(2);
+  const tl = voiceId === 'duarte_portugal_hd' ? 'pt-PT' : cfg.cloudLangVariant;
+  const key = `${voiceId}::${rateKey}::${pitchKey}::${polished}`;
   const cached = cloudBufferCache.get(key);
   if (cached && !signal) return cached;
 
-  const url = `/api/tts/stream?tl=${encodeURIComponent(tl)}&text=${encodeURIComponent(text.slice(0, 220))}`;
+  const url =
+    `/api/tts/stream?voice=${encodeURIComponent(voiceId)}` +
+    `&tl=${encodeURIComponent(tl)}` +
+    `&rate=${encodeURIComponent(rateKey)}` +
+    `&pitch=${encodeURIComponent(pitchKey)}` +
+    `&text=${encodeURIComponent(polished)}`;
+
   const req = fetch(url, {
     method: 'GET',
     headers: getAuthHeaders(),
@@ -303,18 +347,30 @@ function fetchCloudNeuralBuffer(
       cloudBufferCache.delete(key);
       throw new Error(`Stream neural HTTP ${res.status}`);
     }
-    const buf = await res.arrayBuffer();
-    if (!buf.byteLength) {
+    const rawBuffer = await res.arrayBuffer();
+    if (!rawBuffer.byteLength) {
       cloudBufferCache.delete(key);
       throw new Error('Áudio neural vazio');
     }
-    return buf;
+    const engineHeader = res.headers.get('X-SpacePet-Tts-Engine');
+    const voiceHeader = res.headers.get('X-SpacePet-Voice');
+    const nativeProsodyApplied = res.headers.get('X-SpacePet-Native-Prosody') === '1';
+    const usedVoiceLabel =
+      engineHeader === 'cloud_fallback'
+        ? 'Neural Cloud Reserva'
+        : resolveVoiceShortLabel(voiceHeader, cfg);
+    const decoded = await decodeAudioDataBuffer(rawBuffer);
+    return {
+      rawBuffer,
+      decoded,
+      nativeProsodyApplied,
+      usedVoiceLabel,
+    };
   });
 
   if (!signal) {
     cloudBufferCache.set(key, req);
-    // Bound in-memory cache size
-    if (cloudBufferCache.size > 24) {
+    if (cloudBufferCache.size > 32) {
       const oldest = cloudBufferCache.keys().next().value;
       if (oldest) cloudBufferCache.delete(oldest);
     }
@@ -325,13 +381,15 @@ function fetchCloudNeuralBuffer(
   return req;
 }
 
-function prefetchNextSegment(index: number, gen: number) {
+function prefetchNextSegments(index: number, gen: number) {
   if (gen !== runGeneration) return;
-  const next = state.segments[index + 1];
-  if (!next) return;
   const cfg = state.assistantConfig;
-  if (cfg.engine === 'cloud_neural') {
-    void fetchCloudNeuralBuffer(next.text, cfg.cloudLangVariant).catch(() => {});
+  if (cfg.engine !== 'cloud_neural') return;
+  // Double-buffer 2 segments ahead for truly gapless cinema pacing
+  for (let offset = 1; offset <= 2; offset++) {
+    const upcoming = state.segments[index + offset];
+    if (!upcoming) break;
+    void fetchCloudNeuralEntry(upcoming.text, cfg).catch(() => {});
   }
 }
 
@@ -365,7 +423,7 @@ function speakWithBrowserNative(text: string, index: number, gen: number) {
 
   const cfg = state.assistantConfig;
   const voice = pickNativeVoiceObject(cfg.nativeVoiceUri);
-  const utterance = new SpeechSynthesisUtterance(text);
+  const utterance = new SpeechSynthesisUtterance(polishTextForSpeech(text));
   utterance.lang = voice?.lang || cfg.cloudLangVariant || 'pt-BR';
   utterance.rate = cfg.rate;
   utterance.pitch = cfg.pitch;
@@ -419,7 +477,6 @@ async function speakFromIndex(index: number, gen: number) {
     return;
   }
 
-  // Neural engines: cloud_neural or piper_local
   setState({
     status: 'loading',
     activeIndex: index,
@@ -427,24 +484,29 @@ async function speakFromIndex(index: number, gen: number) {
     loadingMessage:
       cfg.engine === 'piper_local'
         ? 'Sintetizando voz neural local...'
-        : 'Conectando voz neural HD...',
+        : 'Conectando estúdio neural 24 kHz...',
   });
 
   try {
     let audioBuffer: ArrayBuffer | null = null;
+    let preDecodedBuffer: AudioBuffer | null = null;
+    let nativeProsodyApplied = false;
     let usedEngineLabel = engineShortLabel(cfg.engine, cfg);
 
     if (cfg.engine === 'cloud_neural') {
       try {
-        audioBuffer = await fetchCloudNeuralBuffer(current.text, cfg.cloudLangVariant);
-        prefetchNextSegment(index, gen);
+        const entry = await fetchCloudNeuralEntry(current.text, cfg);
+        audioBuffer = entry.rawBuffer;
+        preDecodedBuffer = entry.decoded;
+        nativeProsodyApplied = entry.nativeProsodyApplied;
+        usedEngineLabel = entry.usedVoiceLabel;
+        prefetchNextSegments(index, gen);
       } catch {
-        // Resilient fallback: try cached Piper model before falling back to browser_native
         const cachedVoice = state.cachedPiperVoices.includes(cfg.piperVoiceId)
           ? cfg.piperVoiceId
           : state.cachedPiperVoices[0];
         if (cachedVoice) {
-          audioBuffer = await synthesizePiperWavBuffer(current.text, cachedVoice);
+          audioBuffer = await synthesizePiperWavBuffer(polishTextForSpeech(current.text), cachedVoice);
           usedEngineLabel = `Piper Offline (${cachedVoice.split('-')[1]})`;
         } else {
           if (gen !== runGeneration) return;
@@ -454,7 +516,7 @@ async function speakFromIndex(index: number, gen: number) {
       }
     } else if (cfg.engine === 'piper_local') {
       audioBuffer = await synthesizePiperWavBuffer(
-        current.text,
+        polishTextForSpeech(current.text),
         cfg.piperVoiceId,
         (pct, label) => {
           if (gen !== runGeneration) return;
@@ -479,6 +541,8 @@ async function speakFromIndex(index: number, gen: number) {
       profile: cfg.acousticProfile,
       rate: cfg.rate,
       pitch: cfg.pitch,
+      preDecodedBuffer,
+      nativeProsodyApplied,
       onEnded: () => {
         if (gen !== runGeneration) return;
         activeDspHandle = null;

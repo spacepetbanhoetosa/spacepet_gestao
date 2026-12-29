@@ -18,10 +18,12 @@ import {
 } from '../lib/piperNeuralEngine';
 import { useVoiceBriefingPlayer } from '../lib/voicePlayer';
 import {
+  CLOUD_NEURAL_VOICES,
   type AcousticProfileId,
   type AssistantConfig,
   type AssistantPersonaId,
   type AssistantVoiceEngine,
+  type CloudVoiceId,
   type PiperVoiceId,
 } from '../../shared/types';
 import { JarvisOrbCanvas } from './JarvisOrbCanvas';
@@ -36,7 +38,7 @@ const PERSONA_OPTIONS: Array<{
     id: 'jarvis',
     defaultName: 'J.A.R.V.I.S.',
     title: 'J.A.R.V.I.S. (Oficial Tático)',
-    desc: 'Estilo sci-fi espacial refinado, elegante e estratégico.',
+    desc: 'Estilo cinema sci-fi refinado, calmo, estratégico e analítico.',
   },
   {
     id: 'stella',
@@ -59,8 +61,8 @@ const ENGINE_OPTIONS: Array<{
 }> = [
   {
     id: 'cloud_neural',
-    title: 'Neural Cloud HD (Recomendado)',
-    desc: 'Gratuito, instantâneo e zero download — cacheado na borda Cloudflare.',
+    title: 'Estúdio Neural 24 kHz HD (Recomendado)',
+    desc: '6 atores neurais de cinema gratuitos, 96 kbps, zero download e cache na borda Cloudflare.',
   },
   {
     id: 'piper_local',
@@ -81,18 +83,23 @@ const ACOUSTIC_OPTIONS: Array<{
 }> = [
   {
     id: 'jarvis_hud',
-    title: 'Holográfico J.A.R.V.I.S.',
-    desc: 'EQ cristalino + micro-ambiência sutil de cabine espacial.',
+    title: 'Cinema J.A.R.V.I.S. Holográfico',
+    desc: 'Corpo barítono 135 Hz, ar de condensador e micro-ambiência limpa sem eco metálico.',
+  },
+  {
+    id: 'cinema_commercial',
+    title: 'Cinema & Comercial Master',
+    desc: 'Locução encorpada de trailer e TV: graves presentes, de-esser suave e foco vocal.',
   },
   {
     id: 'studio_warm',
     title: 'Estúdio Natural Quente',
-    desc: 'Graves suaves e presença limpa estilo locução profissional.',
+    desc: 'Timbre suave e confortável para briefings longos no fone ou celular.',
   },
   {
     id: 'pure',
     title: 'Original Puro',
-    desc: 'Saída direta sem equalização ou ambiência.',
+    desc: 'Saída direta do motor neural 24 kHz sem equalização.',
   },
 ];
 
@@ -120,17 +127,47 @@ export function AssistantVoiceStudioCard() {
     player.updateAssistantConfig(next);
   };
 
+  const buildSampleLine = (persona = cfg.persona, name = cfg.assistantName) =>
+    persona === 'jarvis'
+      ? `Sistemas da estação online, ${cfg.commanderTitle}. Aqui é ${name.replace(/\./g, '')}. Áudio neural de alta definição calibrado e pronto para o seu comando.`
+      : persona === 'stella'
+        ? `Olá, ${cfg.commanderTitle}! Aqui é a ${name}. Esta é uma prévia da minha nova voz de estúdio na estação SpacePet.`
+        : `Olá, ${cfg.commanderTitle}. Teste de locução concluído. A central SpacePet está pronta para o briefing.`;
+
   const handlePersonaChange = (persona: AssistantPersonaId) => {
     const meta = PERSONA_OPTIONS.find((p) => p.id === persona);
+    const recommendedCloud: CloudVoiceId =
+      persona === 'stella'
+        ? 'thalita_stella_hd'
+        : persona === 'direto'
+          ? 'giuseppe_executivo_hd'
+          : 'brian_jarvis_hd';
     patch({
       persona,
       assistantName: meta?.defaultName || cfg.assistantName,
-      ...(persona === 'stella' && cfg.engine === 'piper_local'
+      cloudVoiceId: recommendedCloud,
+      cloudLangVariant: 'pt-BR',
+      ...(persona === 'stella'
         ? { piperVoiceId: 'pt_BR-helena-medium' }
-        : persona === 'jarvis' && cfg.engine === 'piper_local'
+        : persona === 'jarvis'
           ? { piperVoiceId: 'pt_BR-faber-medium' }
           : {}),
     });
+  };
+
+  const handlePreviewCloudActor = (voiceId: CloudVoiceId) => {
+    const meta = CLOUD_NEURAL_VOICES.find((v) => v.id === voiceId);
+    const nextLang = meta?.xmlLang === 'pt-PT' ? 'pt-PT' : 'pt-BR';
+    patch({
+      engine: 'cloud_neural',
+      cloudVoiceId: voiceId,
+      cloudLangVariant: nextLang,
+    });
+    const sample =
+      meta?.gender === 'Feminina'
+        ? buildSampleLine('stella', cfg.persona === 'stella' ? cfg.assistantName : 'Stella')
+        : buildSampleLine('jarvis', cfg.assistantName);
+    player.speakCustomSegments([sample], `Prévia · ${meta?.label || 'Studio HD'}`);
   };
 
   const handleTestVoice = () => {
@@ -138,13 +175,7 @@ export function AssistantVoiceStudioCard() {
       player.stopBriefing();
       return;
     }
-    const sample =
-      cfg.persona === 'jarvis'
-        ? `Sistemas da estação online, ${cfg.commanderTitle}. Aqui é ${cfg.assistantName.replace(/\./g, '')}. Qualidade vocal calibrada e pronta para o seu comando.`
-        : cfg.persona === 'stella'
-          ? `Olá, ${cfg.commanderTitle}! Aqui é a ${cfg.assistantName}. Esta é uma prévia da minha voz na estação SpacePet.`
-          : `Olá, ${cfg.commanderTitle}. Teste de voz concluído. A central SpacePet está pronta para o briefing.`;
-    player.speakCustomSegments([sample], `Prévia · ${cfg.assistantName}`);
+    player.speakCustomSegments([buildSampleLine()], `Prévia · ${cfg.assistantName}`);
   };
 
   const handleSaveConfig = async () => {
@@ -321,32 +352,57 @@ export function AssistantVoiceStudioCard() {
           ))}
         </div>
 
-        {/* Cloud Neural Variant */}
+        {/* Cloud Neural 24 kHz HD Voice Actors */}
         {cfg.engine === 'cloud_neural' ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', paddingTop: 4 }}>
-            <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--ink-secondary)' }}>
-              Sotaque Cloud Neural:
-            </span>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.86rem' }}>
-              <input
-                type="radio"
-                name="cloudLangVariant"
-                value="pt-BR"
-                checked={cfg.cloudLangVariant === 'pt-BR'}
-                onChange={() => patch({ cloudLangVariant: 'pt-BR' })}
-              />
-              Português (Brasil)
-            </label>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.86rem' }}>
-              <input
-                type="radio"
-                name="cloudLangVariant"
-                value="pt-PT"
-                checked={cfg.cloudLangVariant === 'pt-PT'}
-                onChange={() => patch({ cloudLangVariant: 'pt-PT' })}
-              />
-              Português (Portugal)
-            </label>
+          <div className="voice-piper-list">
+            <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
+              Escolha o ator vocal de estúdio (24 kHz / 96 kbps MP3). Velocidade e tom são
+              sintetizados nativamente pela rede neural sem distorção metálica.
+            </p>
+            <div className="voice-cloud-grid">
+              {CLOUD_NEURAL_VOICES.map((actor) => {
+                const isSelected = cfg.cloudVoiceId === actor.id;
+                return (
+                  <div
+                    key={actor.id}
+                    className={`voice-cloud-card ${isSelected ? 'voice-cloud-card--selected' : ''}`}
+                  >
+                    <label className="voice-cloud-card__label">
+                      <input
+                        type="radio"
+                        name="cloudVoiceId"
+                        value={actor.id}
+                        checked={isSelected}
+                        onChange={() =>
+                          patch({
+                            cloudVoiceId: actor.id,
+                            cloudLangVariant: actor.xmlLang === 'pt-PT' ? 'pt-PT' : 'pt-BR',
+                          })
+                        }
+                      />
+                      <span>
+                        <span className="voice-cloud-card__head">
+                          <span className="voice-radio-card__title">{actor.label}</span>
+                          <span className="voice-actor-tag">{actor.tag}</span>
+                        </span>
+                        <span className="voice-radio-card__desc">
+                          {actor.gender} · {actor.desc}
+                        </span>
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm voice-actor-preview-btn"
+                      onClick={() => handlePreviewCloudActor(actor.id)}
+                      aria-label={`Ouvir prévia da voz ${actor.label}`}
+                    >
+                      <Volume2 size={14} />
+                      Ouvir
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         ) : null}
 

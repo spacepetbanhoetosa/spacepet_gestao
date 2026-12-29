@@ -277,19 +277,110 @@ export interface LiveAlert {
 
 export type AssistantPersonaId = 'jarvis' | 'stella' | 'direto';
 export type AssistantVoiceEngine = 'cloud_neural' | 'piper_local' | 'browser_native';
+export type CloudVoiceId =
+  | 'brian_jarvis_hd'
+  | 'giuseppe_executivo_hd'
+  | 'william_mordomo_hd'
+  | 'thalita_stella_hd'
+  | 'francisca_studio_hd'
+  | 'duarte_portugal_hd';
 export type PiperVoiceId =
   | 'pt_BR-faber-medium'
   | 'pt_BR-helena-medium'
   | 'pt_BR-cadu-medium'
   | 'pt_BR-jeff-medium'
   | 'pt_BR-edresson-low';
-export type AcousticProfileId = 'jarvis_hud' | 'studio_warm' | 'pure';
+export type AcousticProfileId = 'jarvis_hud' | 'cinema_commercial' | 'studio_warm' | 'pure';
+
+export interface CloudVoiceMeta {
+  id: CloudVoiceId;
+  upstreamVoice: string;
+  xmlLang: 'pt-BR' | 'pt-PT';
+  label: string;
+  gender: 'Masculina' | 'Feminina';
+  tag: string;
+  desc: string;
+  recommendedFor?: AssistantPersonaId;
+}
+
+export const CLOUD_NEURAL_VOICES: CloudVoiceMeta[] = [
+  {
+    id: 'brian_jarvis_hd',
+    upstreamVoice: 'en-US-BrianMultilingualNeural',
+    xmlLang: 'pt-BR',
+    label: 'Brian Barítono HD',
+    gender: 'Masculina',
+    tag: 'Cinema J.A.R.V.I.S.',
+    desc: 'Barítono profundo, calmo e cinematográfico falando Português do Brasil (24 kHz / 96 kbps).',
+    recommendedFor: 'jarvis',
+  },
+  {
+    id: 'giuseppe_executivo_hd',
+    upstreamVoice: 'it-IT-GiuseppeMultilingualNeural',
+    xmlLang: 'pt-BR',
+    label: 'Giuseppe Executivo HD',
+    gender: 'Masculina',
+    tag: 'Comercial Quente',
+    desc: 'Timbre masculino encorpado e ultra-ágil estilo locução comercial brasileira.',
+    recommendedFor: 'direto',
+  },
+  {
+    id: 'william_mordomo_hd',
+    upstreamVoice: 'fr-FR-RemyMultilingualNeural',
+    xmlLang: 'pt-BR',
+    label: 'Rémy Mordomo HD',
+    gender: 'Masculina',
+    tag: 'Mordomo Europeu',
+    desc: 'Cadência refinada europeia estilo mordomo de cinema falando Português fluente.',
+  },
+  {
+    id: 'thalita_stella_hd',
+    upstreamVoice: 'pt-BR-ThalitaMultilingualNeural',
+    xmlLang: 'pt-BR',
+    label: 'Thalita DragonHD',
+    gender: 'Feminina',
+    tag: 'S.T.E.L.L.A. Oficial',
+    desc: 'Voz neural brasileira de última geração, calorosa, expressiva e natural.',
+    recommendedFor: 'stella',
+  },
+  {
+    id: 'francisca_studio_hd',
+    upstreamVoice: 'pt-BR-FranciscaNeural',
+    xmlLang: 'pt-BR',
+    label: 'Francisca Studio HD',
+    gender: 'Feminina',
+    tag: 'Executiva Brasil',
+    desc: 'Locução comercial brasileira cristalina, articulada e rápida.',
+  },
+  {
+    id: 'duarte_portugal_hd',
+    upstreamVoice: 'pt-PT-DuarteNeural',
+    xmlLang: 'pt-PT',
+    label: 'Duarte Clássico HD',
+    gender: 'Masculina',
+    tag: 'Português Europeu',
+    desc: 'Voz masculina executiva com sotaque clássico de Lisboa.',
+  },
+];
+
+export const VALID_CLOUD_VOICE_IDS = new Set<string>(CLOUD_NEURAL_VOICES.map((v) => v.id));
+
+export function resolveCloudVoiceId(input: Partial<AssistantConfig>): CloudVoiceId {
+  if (input.cloudVoiceId && VALID_CLOUD_VOICE_IDS.has(String(input.cloudVoiceId))) {
+    return input.cloudVoiceId;
+  }
+  if (input.cloudLangVariant === 'pt-PT') return 'duarte_portugal_hd';
+  if (input.persona === 'stella') return 'thalita_stella_hd';
+  if (input.persona === 'direto') return 'giuseppe_executivo_hd';
+  return 'brian_jarvis_hd';
+}
 
 export interface AssistantConfig {
   persona: AssistantPersonaId;
   assistantName: string;
   commanderTitle: string;
   engine: AssistantVoiceEngine;
+  cloudVoiceId: CloudVoiceId;
   piperVoiceId: PiperVoiceId;
   nativeVoiceUri: string;
   cloudLangVariant: 'pt-BR' | 'pt-PT';
@@ -304,12 +395,13 @@ export const DEFAULT_ASSISTANT_CONFIG: AssistantConfig = {
   assistantName: 'J.A.R.V.I.S.',
   commanderTitle: 'Comandante Valéria',
   engine: 'cloud_neural',
+  cloudVoiceId: 'brian_jarvis_hd',
   piperVoiceId: 'pt_BR-faber-medium',
   nativeVoiceUri: '',
   cloudLangVariant: 'pt-BR',
   acousticProfile: 'jarvis_hud',
-  rate: 1.05,
-  pitch: 1.0,
+  rate: 1.04,
+  pitch: 0.98,
   chimesEnabled: true,
 };
 

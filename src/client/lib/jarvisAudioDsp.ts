@@ -90,88 +90,161 @@ function buildDspChain(
     nodes.push(node);
     return node;
   };
+  const cleanup = () => {
+    for (const n of nodes) {
+      try {
+        n.disconnect();
+      } catch {}
+    }
+  };
 
   if (profile === 'pure') {
     const gain = track(ctx.createGain());
     gain.gain.value = 1.0;
     gain.connect(destination);
-    return {
-      input: gain,
-      cleanup: () => {
-        for (const n of nodes) {
-          try {
-            n.disconnect();
-          } catch {}
-        }
-      },
-    };
+    return { input: gain, cleanup };
   }
 
   const highpass = track(ctx.createBiquadFilter());
   highpass.type = 'highpass';
+  highpass.Q.value = 0.707;
+
+  const lowshelf = track(ctx.createBiquadFilter());
+  lowshelf.type = 'lowshelf';
+
+  const deMud = track(ctx.createBiquadFilter());
+  deMud.type = 'peaking';
+  deMud.Q.value = 1.4;
+
+  const presence = track(ctx.createBiquadFilter());
+  presence.type = 'peaking';
+
+  const air = track(ctx.createBiquadFilter());
+  air.type = 'highshelf';
 
   const compressor = track(ctx.createDynamicsCompressor());
-  compressor.threshold.value = -18;
-  compressor.knee.value = 18;
-  compressor.ratio.value = 3.2;
-  compressor.attack.value = 0.008;
-  compressor.release.value = 0.14;
+  const makeup = track(ctx.createGain());
 
   if (profile === 'studio_warm') {
-    highpass.frequency.value = 85;
-    const lowshelf = track(ctx.createBiquadFilter());
-    lowshelf.type = 'lowshelf';
-    lowshelf.frequency.value = 190;
-    lowshelf.gain.value = 2.5;
+    highpass.frequency.value = 80;
+    lowshelf.frequency.value = 175;
+    lowshelf.gain.value = 2.2;
+    deMud.frequency.value = 360;
+    deMud.gain.value = -1.2;
+    presence.frequency.value = 3100;
+    presence.Q.value = 0.9;
+    presence.gain.value = 1.6;
+    air.frequency.value = 8800;
+    air.gain.value = 1.5;
 
-    const peaking = track(ctx.createBiquadFilter());
-    peaking.type = 'peaking';
-    peaking.frequency.value = 3600;
-    peaking.Q.value = 1.0;
-    peaking.gain.value = 2.8;
+    compressor.threshold.value = -18;
+    compressor.knee.value = 20;
+    compressor.ratio.value = 2.6;
+    compressor.attack.value = 0.012;
+    compressor.release.value = 0.17;
+    makeup.gain.value = 1.08;
 
     highpass.connect(lowshelf);
-    lowshelf.connect(peaking);
-    peaking.connect(compressor);
-    compressor.connect(destination);
+    lowshelf.connect(deMud);
+    deMud.connect(presence);
+    presence.connect(air);
+    air.connect(compressor);
+    compressor.connect(makeup);
+    makeup.connect(destination);
+  } else if (profile === 'cinema_commercial') {
+    highpass.frequency.value = 75;
+    lowshelf.frequency.value = 145;
+    lowshelf.gain.value = 2.6;
+    deMud.frequency.value = 340;
+    deMud.Q.value = 1.3;
+    deMud.gain.value = -1.8;
+    presence.frequency.value = 3200;
+    presence.Q.value = 0.8;
+    presence.gain.value = 2.1;
+
+    const deEss = track(ctx.createBiquadFilter());
+    deEss.type = 'peaking';
+    deEss.frequency.value = 5400;
+    deEss.Q.value = 1.8;
+    deEss.gain.value = -1.2;
+
+    air.frequency.value = 10000;
+    air.gain.value = 2.6;
+
+    compressor.threshold.value = -20;
+    compressor.knee.value = 18;
+    compressor.ratio.value = 3.2;
+    compressor.attack.value = 0.010;
+    compressor.release.value = 0.16;
+    makeup.gain.value = 1.14;
+
+    highpass.connect(lowshelf);
+    lowshelf.connect(deMud);
+    deMud.connect(presence);
+    presence.connect(deEss);
+    deEss.connect(air);
+    air.connect(compressor);
+    compressor.connect(makeup);
+    makeup.connect(destination);
   } else {
-    // 'jarvis_hud' — crisp holographic vocal clarity + subtle 14ms cabin shimmer
-    highpass.frequency.value = 115;
-    const peaking = track(ctx.createBiquadFilter());
-    peaking.type = 'peaking';
-    peaking.frequency.value = 2750;
-    peaking.Q.value = 1.1;
-    peaking.gain.value = 3.5;
+    // 'jarvis_hud' — cinema baritone warmth + condenser air + ultra-subtle low-passed micro-room (no metallic comb-filter)
+    highpass.frequency.value = 82;
+    lowshelf.frequency.value = 135;
+    lowshelf.gain.value = 2.0;
+    deMud.frequency.value = 350;
+    deMud.gain.value = -1.5;
+    presence.frequency.value = 2950;
+    presence.Q.value = 0.75;
+    presence.gain.value = 1.9;
+    air.frequency.value = 9200;
+    air.gain.value = 2.3;
 
     const dryGain = track(ctx.createGain());
-    dryGain.gain.value = 0.96;
+    dryGain.gain.value = 0.98;
 
-    const delay = track(ctx.createDelay(0.05));
-    delay.delayTime.value = 0.014;
+    const roomDelay = track(ctx.createDelay(0.06));
+    roomDelay.delayTime.value = 0.024;
+    const roomLowpass = track(ctx.createBiquadFilter());
+    roomLowpass.type = 'lowpass';
+    roomLowpass.frequency.value = 1850;
     const wetGain = track(ctx.createGain());
-    wetGain.gain.value = 0.1;
+    wetGain.gain.value = 0.035;
 
-    highpass.connect(peaking);
-    peaking.connect(dryGain);
+    compressor.threshold.value = -19;
+    compressor.knee.value = 20;
+    compressor.ratio.value = 2.8;
+    compressor.attack.value = 0.012;
+    compressor.release.value = 0.18;
+    makeup.gain.value = 1.10;
+
+    highpass.connect(lowshelf);
+    lowshelf.connect(deMud);
+    deMud.connect(presence);
+    presence.connect(air);
+
+    air.connect(dryGain);
     dryGain.connect(compressor);
 
-    peaking.connect(delay);
-    delay.connect(wetGain);
+    air.connect(roomDelay);
+    roomDelay.connect(roomLowpass);
+    roomLowpass.connect(wetGain);
     wetGain.connect(compressor);
 
-    compressor.connect(destination);
+    compressor.connect(makeup);
+    makeup.connect(destination);
   }
 
-  return {
-    input: highpass,
-    cleanup: () => {
-      for (const n of nodes) {
-        try {
-          n.disconnect();
-        } catch {}
-      }
-    },
-  };
+  return { input: highpass, cleanup };
+}
+
+export async function decodeAudioDataBuffer(arrayBuffer: ArrayBuffer): Promise<AudioBuffer | null> {
+  const ctx = getAudioContext();
+  if (!ctx) return null;
+  try {
+    return await ctx.decodeAudioData(arrayBuffer.slice(0));
+  } catch {
+    return null;
+  }
 }
 
 export async function playAudioBufferDsp(
@@ -180,6 +253,8 @@ export async function playAudioBufferDsp(
     profile: AcousticProfileId;
     rate: number;
     pitch: number;
+    preDecodedBuffer?: AudioBuffer | null;
+    nativeProsodyApplied?: boolean;
     onEnded: () => void;
     onError: (err: unknown) => void;
   }
@@ -189,9 +264,15 @@ export async function playAudioBufferDsp(
     throw new Error('Web Audio API indisponível neste navegador.');
   }
 
-  const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
-  const safeRate = Math.min(1.5, Math.max(0.85, Number(options.rate) || 1));
-  const safeDetune = Math.round((Math.min(1.15, Math.max(0.85, Number(options.pitch) || 1)) - 1) * 1200);
+  const decoded =
+    options.preDecodedBuffer || (await ctx.decodeAudioData(arrayBuffer.slice(0)));
+  // When the neural backend already synthesized SSML rate & pitch natively, bypass
+  // destructive Web Audio resampling/detune so vocal formants stay 100% human.
+  const useNativeProsody = Boolean(options.nativeProsodyApplied);
+  const safeRate = useNativeProsody ? 1.0 : Math.min(1.5, Math.max(0.85, Number(options.rate) || 1));
+  const safeDetune = useNativeProsody
+    ? 0
+    : Math.round((Math.min(1.15, Math.max(0.85, Number(options.pitch) || 1)) - 1) * 1200);
 
   let activeSource: AudioBufferSourceNode | null = null;
   let activeCleanup: (() => void) | null = null;
