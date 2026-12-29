@@ -115,78 +115,320 @@
 /* Hero Mission Banner */
 .hero-banner {
   background:
-    radial-gradient(circle at 86% 20%, rgba(56, 189, 248, 0.24) 0%, transparent 45%),
-    radial-gradient(circle at 12% 95%, rgba(251, 191, 36, 0.14) 0%, transparent 42%),
-    linear-gradient(135deg, #0b1b3a 0%, #102a54 58%, #0a1f42 100%);
+    radial-gradient(circle at 86% 24%, rgba(56, 189, 248, 0.28) 0%, transparent 48%),
+    radial-gradient(circle at 8% 8%, rgba(16, 185, 129, 0.14) 0%, transparent 36%),
+    radial-gradient(circle at 14% 96%, rgba(251, 191, 36, 0.15) 0%, transparent 42%),
+    linear-gradient(135deg, #091834 0%, #0e2752 54%, #0b2447 100%);
   color: #f4f8ff;
-  border: 1px solid rgba(186, 230, 253, 0.16);
+  border: 1px solid rgba(186, 230, 253, 0.2);
   border-radius: var(--radius-xl);
-  padding: 24px 26px;
+  padding: 22px 24px;
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(220px, 0.75fr);
-  align-items: center;
-  gap: 20px;
+  grid-template-columns: minmax(0, 1.55fr) minmax(248px, 0.65fr);
+  align-items: stretch;
+  gap: 22px;
   position: relative;
   overflow: hidden;
-  box-shadow: var(--shadow-md);
+  box-shadow: 0 18px 40px -22px rgba(9, 24, 52, 0.72), var(--shadow-md);
   margin-bottom: 20px;
+}
+
+.hero-banner::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(rgba(224, 242, 254, 0.22) 1px, transparent 1px),
+    radial-gradient(rgba(186, 230, 253, 0.14) 1px, transparent 1px);
+  background-size: 38px 38px, 72px 72px;
+  background-position: 0 0, 19px 19px;
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.hero-banner__main {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.hero-banner__eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.hero-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(186, 230, 253, 0.22);
+  color: #e0f2fe;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.hero-pill--live {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.42);
+  color: #a7f3d0;
+}
+
+.hero-pill--live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #34d399;
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.28);
+}
+
+.hero-pill--amber {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.44);
+  color: #fde68a;
+}
+
+.hero-pill--coral {
+  background: rgba(244, 63, 94, 0.22);
+  border-color: rgba(251, 113, 133, 0.45);
+  color: #fecdd3;
 }
 
 .hero-banner__title {
   color: #ffffff;
-  font-size: clamp(1.38rem, 2.3vw, 1.9rem);
-  margin-bottom: 6px;
+  font-size: clamp(1.38rem, 2.25vw, 1.92rem);
+  line-height: 1.16;
+  margin: 0;
 }
 
 .hero-banner__lead {
-  color: #bdd1ee;
-  font-size: 0.95rem;
-  max-width: 54ch;
-  margin-bottom: 18px;
+  color: #c7d9f2;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  max-width: 64ch;
+  margin: 0;
+}
+
+.hero-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hero-progress__meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: #bae6fd;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-progress__track {
+  height: 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.hero-progress__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8 0%, #34d399 100%);
+  transition: width 0.3s ease;
+}
+
+.hero-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hero-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(186, 230, 253, 0.24);
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  font-size: 0.79rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color 0.15s ease, transform 0.12s ease, border-color 0.15s ease;
+}
+
+.hero-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(186, 230, 253, 0.45);
+  transform: translateY(-1px);
+}
+
+.hero-btn--primary {
+  background: linear-gradient(135deg, #38bdf8 0%, #0ea5e9 100%);
+  border-color: transparent;
+  color: #06213d;
+}
+
+.hero-btn--primary:hover {
+  background: linear-gradient(135deg, #7dd3fc 0%, #38bdf8 100%);
+  color: #06213d;
 }
 
 .hero-banner__metrics {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px;
+}
+
+.hero-banner__metrics--grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  gap: 9px;
 }
 
 .hero-stat {
-  background: rgba(255, 255, 255, 0.09);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.085);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: var(--radius-md);
-  padding: 10px 14px;
+  padding: 10px 12px;
   min-width: 112px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+button.hero-stat,
+.hero-stat--interactive {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+button.hero-stat:hover,
+.hero-stat--interactive:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(125, 211, 252, 0.5);
+  transform: translateY(-1px);
+}
+
+button.hero-stat:focus-visible,
+.hero-btn:focus-visible {
+  outline: 3px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.hero-stat--highlight-mint {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.38);
+}
+
+.hero-stat--highlight-amber {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.44);
+}
+
+.hero-stat__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: #93c5fd;
+  font-size: 0.72rem;
+  font-weight: 700;
 }
 
 .hero-stat__value {
   font-family: var(--font-display);
-  font-size: 1.32rem;
+  font-size: clamp(1.12rem, 1.8vw, 1.38rem);
   font-weight: 700;
   color: #ffffff;
   font-variant-numeric: tabular-nums;
+  line-height: 1.15;
 }
 
 .hero-stat__label {
-  font-size: 0.76rem;
-  color: #a9c1e4;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #d6e6fa;
+}
+
+.hero-stat__sub {
+  font-size: 0.7rem;
+  color: #9ec0e8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .hero-banner__art-wrap {
+  position: relative;
+  z-index: 1;
   display: flex;
   justify-content: flex-end;
+  align-items: stretch;
+}
+
+.hero-banner__showcase {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px;
+  border-radius: calc(var(--radius-lg) + 4px);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(186, 230, 253, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
 .hero-banner__art {
   width: 100%;
-  max-width: 310px;
-  height: 168px;
+  max-width: 100%;
+  height: 100%;
+  min-height: 168px;
+  max-height: 220px;
   object-fit: cover;
-  object-position: right center;
-  border-radius: var(--radius-lg);
+  object-position: center;
+  border-radius: var(--radius-md);
 }
 
-@media (max-width: 760px) {
+.hero-banner__showcase-badge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(7, 20, 43, 0.72);
+  border: 1px solid rgba(125, 211, 252, 0.24);
+  font-size: 0.74rem;
+  color: #dbeafe;
+  font-weight: 700;
+}
+
+.hero-banner__showcase-badge strong {
+  color: #7dd3fc;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 980px) {
   .hero-banner {
     grid-template-columns: 1fr;
     padding: 18px;
@@ -195,10 +437,19 @@
   .hero-banner__art-wrap {
     display: none;
   }
+}
 
-  .hero-stat {
-    flex: 1 1 calc(50% - 8px);
-    min-width: 0;
+@media (max-width: 600px) {
+  .hero-banner__metrics--grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-progress__fill,
+  .hero-btn,
+  button.hero-stat {
+    transition: none;
   }
 }
 
@@ -3141,6 +3392,314 @@ dialog.space-dialog[open] {
     transition: none;
   }
 }
+
+/* Clickable Pet Passport Card (Modern Web Guidance stretched-button pattern) */
+.pet-passport-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.pet-passport-card:has(.pet-card__expand-btn:hover) {
+  transform: translateY(-2px);
+  border-color: rgba(2, 132, 199, 0.55);
+  box-shadow: var(--shadow-md);
+}
+
+.pet-passport-card:has(.pet-card__expand-btn:focus-visible) {
+  outline: 3px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+.pet-passport-card button:not(.pet-card__expand-btn),
+.pet-passport-card a {
+  position: relative;
+  z-index: 2;
+}
+
+.pet-card__expand-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pet-card__expand-btn:focus-visible {
+  outline: none;
+}
+
+.pet-card__expand-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+
+.pet-card__photo-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--brand-primary);
+}
+
+/* Expanded Pet Dossier Modal */
+.pet-dossier {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.pet-dossier-hero {
+  position: relative;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background:
+    radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.16), transparent 55%),
+    linear-gradient(135deg, #0b1b3a 0%, #102a54 100%);
+  min-height: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+
+.pet-dossier-hero__backdrop {
+  position: absolute;
+  inset: -16px;
+  width: calc(100% + 32px);
+  height: calc(100% + 32px);
+  object-fit: cover;
+  filter: blur(22px) brightness(0.45);
+  pointer-events: none;
+}
+
+.pet-dossier-hero__photo {
+  position: relative;
+  z-index: 1;
+  max-width: 100%;
+  width: auto;
+  height: 270px;
+  border-radius: var(--radius-md);
+  object-fit: contain;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38);
+  transition: height 0.2s ease, transform 0.2s ease;
+}
+
+.pet-dossier-hero__photo--zoomed {
+  height: auto;
+  max-height: 70dvh;
+  width: 100%;
+  object-fit: contain;
+  cursor: zoom-out;
+}
+
+.pet-dossier-hero__zoom-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(9, 24, 52, 0.82);
+  color: #f8fafc;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pet-dossier-hero__avatar-badge {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 6px;
+  border-radius: 999px;
+  background: rgba(9, 24, 52, 0.8);
+  border: 1px solid rgba(186, 230, 253, 0.28);
+  color: #e0f2fe;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.pet-dossier-hero__empty {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px;
+  text-align: center;
+  color: #dbeafe;
+}
+
+.pet-dossier-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.pet-dossier-section {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.pet-dossier-section--full {
+  grid-column: 1 / -1;
+}
+
+.pet-dossier-section__title {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pet-dossier-dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin: 0;
+}
+
+.pet-dossier-dl div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pet-dossier-dl dt {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  font-weight: 700;
+}
+
+.pet-dossier-dl dd {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.pet-dossier-history-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.82rem;
+}
+
+/* Enhanced TaxiDog Routes UI */
+.route-date-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.route-opportunity-banner {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.12), rgba(14, 165, 233, 0.08));
+  border: 1px solid rgba(16, 185, 129, 0.34);
+  border-radius: var(--radius-lg);
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.route-wave-card {
+  border-top: 4px solid var(--brand-primary);
+}
+
+.route-color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex: 0 0 10px;
+}
+
+.route-stop-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.route-stop-card--active {
+  border-color: var(--brand-primary);
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.22);
+}
+
+.route-stop-card--completed {
+  opacity: 0.68;
+}
+
+.route-stop-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.route-stop-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-passport-card,
+  .pet-dossier-hero__photo,
+  .route-stop-card {
+    transition: none;
+  }
+}
+
 
 
 

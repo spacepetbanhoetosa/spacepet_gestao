@@ -1,14 +1,21 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router';
 import {
   AlertTriangle,
   ArrowRight,
+  CalendarHeart,
   CalendarPlus,
   CheckCircle2,
   Clock,
   Copy,
+  Gamepad2,
+  Hourglass,
   MessageCircle,
+  Plus,
   Sparkles,
   Truck,
+  Users,
+  Wallet,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { ExecutiveBriefingWidget } from '../components/ExecutiveBriefingWidget';
@@ -43,6 +50,7 @@ function buildSevenDayStrip(anchorIso: string): Array<{ iso: string; dow: string
 }
 
 export function AgendaPage() {
+  const navigate = useNavigate();
   const {
     data,
     loading,
@@ -70,18 +78,61 @@ export function AgendaPage() {
   );
 
   const stats = useMemo(() => {
-    const activeInShop = appointments.filter((a) =>
+    const sorted = appointments
+      .slice()
+      .sort((a, b) => (a.scheduledTime || '').localeCompare(b.scheduledTime || ''));
+    const remaining = sorted.filter((a) => ['agendado', 'embarque'].includes(a.status));
+    const activeInShop = sorted.filter((a) =>
       ['checkin', 'banho', 'secagem'].includes(a.status)
     ).length;
-    const readyCount = appointments.filter((a) => a.status === 'pronto').length;
-    const taxiCount = appointments.filter((a) => a.taxiMode !== 'nenhum').length;
-    const revenueDay = appointments.reduce((acc, a) => acc + a.totalCents, 0);
+    const readyCount = sorted.filter((a) => a.status === 'pronto').length;
+    const deliveredCount = sorted.filter((a) => a.status === 'entregue').length;
+    const taxiAppts = sorted.filter((a) => a.taxiMode !== 'nenhum');
+    const pendingTaxiStops = taxiAppts.filter((a) => a.status !== 'entregue').length;
+    const revenueDay = sorted.reduce((acc, a) => acc + a.totalCents, 0);
+    const paidCents = sorted
+      .filter((a) => a.paymentStatus === 'pago' || a.paymentStatus === 'pacote')
+      .reduce((acc, a) => acc + a.totalCents, 0);
+    const pendingCents = sorted
+      .filter((a) => a.paymentStatus === 'pendente')
+      .reduce((acc, a) => acc + a.totalCents, 0);
+    const avgTicketCents = sorted.length > 0 ? Math.round(revenueDay / sorted.length) : 0;
+    const completionPct =
+      sorted.length > 0 ? Math.round(((readyCount + deliveredCount) / sorted.length) * 100) : 0;
+    const openAppts = sorted.filter((a) => a.status !== 'entregue');
+    const finishPool = openAppts.length > 0 ? openAppts : sorted;
+    const estimatedFinishTime =
+      finishPool
+        .map((a) => (a.estimatedEndTime || '').trim())
+        .filter((t) => /^\d{2}:\d{2}$/.test(t))
+        .sort()
+        .pop() || null;
+    const unreadCount = sorted.reduce((acc, a) => acc + (a.unreadTutorMessages || 0), 0);
+    const criticalAlertsCount = sorted.filter(
+      (a) => a.perfumeLevel === 0 || (a.petHealthAlerts && a.petHealthAlerts.length > 0)
+    ).length;
+    const activeGroomers = Array.from(
+      new Set(sorted.map((a) => (a.groomerName || '').trim()).filter(Boolean))
+    );
+
     return {
-      total: appointments.length,
+      total: sorted.length,
+      remainingCount: remaining.length,
       activeInShop,
       readyCount,
-      taxiCount,
+      deliveredCount,
+      taxiCount: taxiAppts.length,
+      pendingTaxiStops,
       revenueDay,
+      paidCents,
+      pendingCents,
+      avgTicketCents,
+      completionPct,
+      nextMission: remaining[0] || null,
+      estimatedFinishTime,
+      unreadCount,
+      criticalAlertsCount,
+      activeGroomers,
     };
   }, [appointments]);
 
@@ -182,41 +233,196 @@ export function AgendaPage() {
     <div>
       {/* Hero Mission Control Banner */}
       <section className="hero-banner" aria-labelledby="agenda-page-heading">
-        <div>
-          <h1 id="agenda-page-heading" tabIndex={-1} className="hero-banner__title">
-            Controle de Missões · Banho &amp; Tosa
-          </h1>
-          <p className="hero-banner__lead">
-            Acompanhe cada pet em tempo real da coleta no TaxiDog até o perfume final, envie o
-            Boletim Espacial em 1 toque e preencha horários ociosos com inteligência.
-          </p>
+        <div className="hero-banner__main">
+          <div className="hero-banner__eyebrow">
+            <span className="hero-pill hero-pill--live">
+              <span className="hero-pill--live-dot" aria-hidden="true" />
+              {selectedDate === data?.todayIso
+                ? 'Operação Ao Vivo · Hoje'
+                : `Agenda · ${selectedDate.slice(8, 10)}/${selectedDate.slice(5, 7)}`}
+            </span>
+            {stats.estimatedFinishTime ? (
+              <span className="hero-pill">
+                <Clock size={12} /> Término previsto ~{stats.estimatedFinishTime}
+              </span>
+            ) : null}
+            {stats.activeGroomers.length > 0 ? (
+              <span className="hero-pill">
+                <Users size={12} /> Equipe: {stats.activeGroomers.join(', ')}
+              </span>
+            ) : null}
+            {stats.unreadCount > 0 ? (
+              <span className="hero-pill hero-pill--coral">
+                <MessageCircle size={12} /> {stats.unreadCount} recado{stats.unreadCount === 1 ? '' : 's'}
+              </span>
+            ) : null}
+            {stats.criticalAlertsCount > 0 ? (
+              <span className="hero-pill hero-pill--amber">
+                <AlertTriangle size={12} /> {stats.criticalAlertsCount} cuidado{stats.criticalAlertsCount === 1 ? '' : 's'} especial{stats.criticalAlertsCount === 1 ? '' : 'is'}
+              </span>
+            ) : null}
+          </div>
 
-          <div className="hero-banner__metrics">
-            <div className="hero-stat">
-              <div className="hero-stat__value">{stats.total}</div>
-              <div className="hero-stat__label">Missões no dia</div>
+          <div>
+            <h1 id="agenda-page-heading" tabIndex={-1} className="hero-banner__title">
+              Controle de Missões · Banho &amp; Tosa
+            </h1>
+            <p className="hero-banner__lead">
+              Acompanhe cada pet em tempo real da coleta no TaxiDog até o perfume final, envie o
+              Boletim Espacial em 1 toque e preencha horários ociosos com inteligência.
+            </p>
+          </div>
+
+          <div className="hero-progress">
+            <div className="hero-progress__meta">
+              <span>
+                Fluxo do dia: {stats.completionPct}% concluído ({stats.readyCount + stats.deliveredCount}/
+                {stats.total})
+              </span>
+              <span>
+                {stats.nextMission
+                  ? `Próximo: ${stats.nextMission.scheduledTime} · ${stats.nextMission.petName}`
+                  : stats.total > 0
+                    ? 'Sem fila pendente de início'
+                    : 'Agenda aberta para encaixes'}
+              </span>
             </div>
-            <div className="hero-stat">
-              <div className="hero-stat__value">{stats.activeInShop}</div>
-              <div className="hero-stat__label">Em banho / tosa</div>
+            <div className="hero-progress__track" aria-hidden="true">
+              <div className="hero-progress__fill" style={{ width: `${stats.completionPct}%` }} />
             </div>
-            <div className="hero-stat">
-              <div className="hero-stat__value">{stats.readyCount}</div>
-              <div className="hero-stat__label">Prontos p/ pouso</div>
-            </div>
-            <div className="hero-stat">
-              <div className="hero-stat__value">{stats.taxiCount}</div>
-              <div className="hero-stat__label">Com TaxiDog</div>
-            </div>
+          </div>
+
+          <div className="hero-banner__actions">
+            <button
+              type="button"
+              className="hero-btn hero-btn--primary"
+              onClick={() => openNewMission({ scheduledDate: selectedDate })}
+            >
+              <Plus size={14} strokeWidth={2.6} /> Lançar Missão
+            </button>
+            <button
+              type="button"
+              className="hero-btn"
+              onClick={() => openNewMission({ rawQuickText: ' ' })}
+            >
+              <Sparkles size={14} /> Encaixe Zap / Voz
+            </button>
+            <button
+              type="button"
+              className="hero-btn"
+              onClick={() => navigate('/rotas')}
+            >
+              <Truck size={14} /> Órbita TaxiDog
+            </button>
+            <a
+              href="/espera"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hero-btn"
+            >
+              <Gamepad2 size={14} /> Sala de Espera
+            </a>
+          </div>
+
+          <div className="hero-banner__metrics--grid">
+            <button
+              type="button"
+              className="hero-stat hero-stat--interactive"
+              onClick={() => setStageFilter('todos')}
+            >
+              <span className="hero-stat__head">
+                <span>Missões no dia</span>
+                <CalendarHeart size={13} />
+              </span>
+              <span className="hero-stat__value">{stats.total}</span>
+              <span className="hero-stat__sub">{stats.deliveredCount} entregues</span>
+            </button>
+
+            <button
+              type="button"
+              className="hero-stat hero-stat--interactive"
+              onClick={() => setStageFilter('em_curso')}
+            >
+              <span className="hero-stat__head">
+                <span>Fila a iniciar</span>
+                <Hourglass size={13} />
+              </span>
+              <span className="hero-stat__value">{stats.remainingCount}</span>
+              <span className="hero-stat__sub">
+                {stats.nextMission
+                  ? `Próx.: ${stats.nextMission.scheduledTime} ${stats.nextMission.petName}`
+                  : 'Sem fila'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="hero-stat hero-stat--interactive"
+              onClick={() => setStageFilter('em_curso')}
+            >
+              <span className="hero-stat__head">
+                <span>Em banho / tosa</span>
+                <Sparkles size={13} />
+              </span>
+              <span className="hero-stat__value">{stats.activeInShop}</span>
+              <span className="hero-stat__sub">Na bancada agora</span>
+            </button>
+
+            <button
+              type="button"
+              className={`hero-stat hero-stat--interactive ${stats.readyCount > 0 ? 'hero-stat--highlight-amber' : ''}`}
+              onClick={() => setStageFilter('prontos')}
+            >
+              <span className="hero-stat__head">
+                <span>Prontos p/ pouso</span>
+                <CheckCircle2 size={13} />
+              </span>
+              <span className="hero-stat__value">{stats.readyCount}</span>
+              <span className="hero-stat__sub">
+                {stats.readyCount > 0 ? 'Aguardando retirada/van' : 'Nenhum aguardando'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="hero-stat hero-stat--interactive"
+              onClick={() => setStageFilter('taxidog')}
+            >
+              <span className="hero-stat__head">
+                <span>Com TaxiDog</span>
+                <Truck size={13} />
+              </span>
+              <span className="hero-stat__value">{stats.taxiCount}</span>
+              <span className="hero-stat__sub">{stats.pendingTaxiStops} em aberto</span>
+            </button>
+
+            <button
+              type="button"
+              className="hero-stat hero-stat--interactive hero-stat--highlight-mint"
+              onClick={() => navigate('/financeiro')}
+            >
+              <span className="hero-stat__head">
+                <span>Receita do dia</span>
+                <Wallet size={13} />
+              </span>
+              <span className="hero-stat__value">{formatBrl(stats.revenueDay)}</span>
+              <span className="hero-stat__sub">{formatBrl(stats.pendingCents)} a receber</span>
+            </button>
           </div>
         </div>
 
         <div className="hero-banner__art-wrap">
-          <img
-            src="/brand/hero-bath.webp"
-            alt="Pets astronautas tomando banho de espuma na banheira espacial"
-            className="hero-banner__art"
-          />
+          <div className="hero-banner__showcase">
+            <img
+              src="/brand/hero-bath.webp"
+              alt="Pets astronautas tomando banho de espuma na banheira espacial"
+              className="hero-banner__art"
+            />
+            <div className="hero-banner__showcase-badge">
+              <span>Ticket médio</span>
+              <strong>{formatBrl(stats.avgTicketCents)}</strong>
+            </div>
+          </div>
         </div>
       </section>
 
