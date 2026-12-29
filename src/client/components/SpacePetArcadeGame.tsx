@@ -12,12 +12,58 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
-import type { PetAvatarConfig } from '../../shared/avatar';
+import { AVATAR_PRESETS, SILHOUETTE_OPTIONS, type PetAvatarConfig } from '../../shared/avatar';
 import type { ArcadeHighscore } from '../../shared/types';
 import { PetAvatarSvg } from './PetAvatarStudio';
 
 type GameMode = 'relax' | 'normal' | 'turbo';
 type GamePhase = 'ready' | 'playing' | 'paused' | 'gameover';
+
+function getMedal(score: number): { emoji: string; label: string; color: string } {
+  if (score >= 1500) return { emoji: '💎', label: 'Diamante Estelar', color: '#67e8f9' };
+  if (score >= 900) return { emoji: '🥇', label: 'Ouro Cósmico', color: '#fbbf24' };
+  if (score >= 400) return { emoji: '🥈', label: 'Prata Lunar', color: '#e2e8f0' };
+  return { emoji: '🥉', label: 'Bronze Patinha', color: '#fdba74' };
+}
+
+const SQUAD_BENCHMARK_SCORES: Array<ArcadeHighscore & { isBenchmark: true; callsign: string }> = [
+  {
+    id: 'bench-bento',
+    petId: null,
+    petName: AVATAR_PRESETS[0].name,
+    petBreed: AVATAR_PRESETS[0].breedLabel,
+    callsign: AVATAR_PRESETS[0].callsign,
+    avatarConfig: AVATAR_PRESETS[0].config,
+    score: 950,
+    distanceM: 560,
+    createdAt: '',
+    isBenchmark: true,
+  },
+  {
+    id: 'bench-amora',
+    petId: null,
+    petName: AVATAR_PRESETS[1].name,
+    petBreed: AVATAR_PRESETS[1].breedLabel,
+    callsign: AVATAR_PRESETS[1].callsign,
+    avatarConfig: AVATAR_PRESETS[1].config,
+    score: 680,
+    distanceM: 410,
+    createdAt: '',
+    isBenchmark: true,
+  },
+  {
+    id: 'bench-kiwi',
+    petId: null,
+    petName: AVATAR_PRESETS[7].name,
+    petBreed: AVATAR_PRESETS[7].breedLabel,
+    callsign: AVATAR_PRESETS[7].callsign,
+    avatarConfig: AVATAR_PRESETS[7].config,
+    score: 420,
+    distanceM: 280,
+    createdAt: '',
+    isBenchmark: true,
+  },
+];
 
 const MODE_CONFIG: Record<
   GameMode,
@@ -1342,6 +1388,7 @@ export function SpacePetArcadeGame({
     bubbles: BubbleShot[];
     particles: Particle[];
     floatingTexts: FloatingText[];
+    jetTrail: Array<{ x: number; y: number; life: number; dashing: boolean }>;
     stars: Star[];
     bgBubbles: BgBubble[];
     boss: BossState;
@@ -1388,6 +1435,7 @@ export function SpacePetArcadeGame({
     bubbles: [],
     particles: [],
     floatingTexts: [],
+    jetTrail: [],
     stars: Array.from({ length: 56 }, () => ({
       x: Math.random() * LOGICAL_W,
       y: Math.random() * (GROUND_Y - 18),
@@ -1498,6 +1546,7 @@ export function SpacePetArcadeGame({
     st.bubbles = [];
     st.particles = [];
     st.floatingTexts = [];
+    st.jetTrail = [];
     st.boss = { active: false, x: 685, y: 185, hp: 6, maxHp: 6, phase: 0, shotTimer: 1.9, telegraph: 0 };
     setScoreSaved(false);
     setHud((prev) => ({
@@ -2136,42 +2185,122 @@ export function SpacePetArcadeGame({
         ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
       }
 
-      // Sky gradient
+      // Update jetpack ribbon trail
+      if (st.phase === 'playing') {
+        const emitting = st.dashTimer > 0 || !st.onGround;
+        if (emitting) {
+          st.jetTrail.push({
+            x: PLAYER_X - 18,
+            y: st.playerY - 16,
+            life: 0.34,
+            dashing: st.dashTimer > 0,
+          });
+          if (st.jetTrail.length > 22) st.jetTrail.shift();
+        }
+        for (let i = st.jetTrail.length - 1; i >= 0; i--) {
+          st.jetTrail[i].x -= st.speed * (st.dashTimer > 0 ? 1.56 : 1) * dt;
+          st.jetTrail[i].life -= dt;
+          if (st.jetTrail[i].life <= 0) st.jetTrail.splice(i, 1);
+        }
+      }
+
+      // Layer 1: Multi-stop atmospheric sky gradient
       const grad = ctx.createLinearGradient(0, 0, 0, LOGICAL_H);
       grad.addColorStop(0, skyTop);
-      grad.addColorStop(0.75, skyMid);
+      grad.addColorStop(0.58, skyMid);
+      grad.addColorStop(0.84, dist >= 550 ? '#6b2f6c' : dist >= 250 ? '#185b8a' : '#163f78');
       grad.addColorStop(1, groundCol);
       ctx.fillStyle = grad;
       ctx.fillRect(-10, -10, LOGICAL_W + 20, LOGICAL_H + 20);
 
-      // Soft nebula glows
-      ctx.fillStyle = dist >= 550 ? 'rgba(251,191,36,0.08)' : 'rgba(56,189,248,0.09)';
+      // Soft nebula washes
+      const nebGrad = ctx.createRadialGradient(210, 120, 10, 210, 120, 180);
+      nebGrad.addColorStop(0, dist >= 550 ? 'rgba(251,191,36,0.16)' : 'rgba(56,189,248,0.16)');
+      nebGrad.addColorStop(1, 'rgba(56,189,248,0)');
+      ctx.fillStyle = nebGrad;
+      ctx.fillRect(0, 0, 420, 320);
+
+      // Ringed planet with atmospheric radial halo
+      const planetHalo = ctx.createRadialGradient(645, 96, 26, 645, 96, 98);
+      planetHalo.addColorStop(0, dist >= 550 ? 'rgba(253,224,71,0.34)' : 'rgba(125,211,252,0.34)');
+      planetHalo.addColorStop(0.55, 'rgba(56,189,248,0.08)');
+      planetHalo.addColorStop(1, 'rgba(56,189,248,0)');
+      ctx.fillStyle = planetHalo;
       ctx.beginPath();
-      ctx.arc(210, 110, 130, 0, Math.PI * 2);
+      ctx.arc(645, 96, 98, 0, Math.PI * 2);
       ctx.fill();
 
-      // Parallax Planet + SpacePet station silhouette
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.16)';
+      const planetFill = ctx.createLinearGradient(600, 50, 690, 140);
+      planetFill.addColorStop(0, dist >= 550 ? 'rgba(254,240,138,0.45)' : 'rgba(186,230,253,0.42)');
+      planetFill.addColorStop(1, 'rgba(30,58,138,0.15)');
+      ctx.fillStyle = planetFill;
       ctx.beginPath();
-      ctx.arc(645, 96, 48, 0, Math.PI * 2);
+      ctx.arc(645, 96, 46, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+      ctx.strokeStyle = dist >= 550 ? 'rgba(251,191,36,0.4)' : 'rgba(125,211,252,0.4)';
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.ellipse(645, 96, 82, 14, -0.22, 0, Math.PI * 2);
+      ctx.ellipse(645, 96, 86, 15, -0.22, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Stars
+      // Twinkling stars
       for (const s of st.stars) {
         if (st.phase === 'playing') {
           s.x -= s.speed * dt;
           if (s.x < -5) s.x = LOGICAL_W + 5;
         }
-        ctx.fillStyle = `rgba(255,255,255,${s.alpha * (0.75 + Math.sin(st.t * 3 + s.x) * 0.25)})`;
+        ctx.fillStyle = `rgba(255,255,255,${s.alpha * (0.72 + Math.sin(st.t * 3 + s.x) * 0.28)})`;
         ctx.beginPath();
         ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
         ctx.fill();
       }
+
+      // Layer 2 (0.16x): Distant atmospheric lunar ridge silhouette (Alto's Odyssey style)
+      const scrollBase = st.phase === 'playing' ? st.t * st.speed : st.t * 48;
+      ctx.fillStyle = dist >= 550 ? 'rgba(59,24,78,0.52)' : 'rgba(11,33,71,0.54)';
+      ctx.beginPath();
+      ctx.moveTo(-10, GROUND_Y);
+      const ridgeOffset = scrollBase * 0.16;
+      for (let rx = -10; rx <= LOGICAL_W + 30; rx += 28) {
+        const wy =
+          GROUND_Y -
+          62 -
+          Math.sin((rx + ridgeOffset) * 0.008) * 26 -
+          Math.cos((rx + ridgeOffset) * 0.019) * 14;
+        ctx.lineTo(rx, wy);
+      }
+      ctx.lineTo(LOGICAL_W + 30, GROUND_Y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Layer 3 (0.38x): SpacePet Orbital Spa Domes & bubble towers
+      const domeShift = (scrollBase * 0.38) % 340;
+      ctx.save();
+      for (let dx = -domeShift; dx < LOGICAL_W + 340; dx += 340) {
+        // Glass spa dome silhouette
+        ctx.fillStyle = dist >= 550 ? 'rgba(147,51,234,0.16)' : 'rgba(14,165,233,0.14)';
+        ctx.strokeStyle = dist >= 550 ? 'rgba(251,191,36,0.22)' : 'rgba(125,211,252,0.22)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(dx + 80, GROUND_Y, 48, Math.PI, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Lit porthole window
+        ctx.fillStyle = 'rgba(224,242,254,0.22)';
+        ctx.beginPath();
+        ctx.arc(dx + 80, GROUND_Y - 22, 8, 0, Math.PI * 2);
+        ctx.fill();
+        // Secondary small bubble tower
+        ctx.fillStyle = 'rgba(56,189,248,0.12)';
+        ctx.beginPath();
+        ctx.roundRect(dx + 205, GROUND_Y - 46, 22, 46, [10, 10, 0, 0]);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(dx + 216, GROUND_Y - 56, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
 
       // Midground translucent spa bubbles
       for (const bb of st.bgBubbles) {
@@ -2180,37 +2309,96 @@ export function SpacePetArcadeGame({
           if (bb.x < -bb.r - 10) bb.x = LOGICAL_W + bb.r + 10;
         }
         const by = bb.y + Math.sin(st.t * 1.4 + bb.wobble) * 9;
-        ctx.strokeStyle = 'rgba(186, 230, 253, 0.13)';
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.16)';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.arc(bb.x, by, bb.r, 0, Math.PI * 2);
         ctx.stroke();
-      }
-
-      // Ground horizon
-      ctx.fillStyle = groundCol;
-      ctx.fillRect(-10, GROUND_Y, LOGICAL_W + 20, LOGICAL_H - GROUND_Y + 20);
-      ctx.strokeStyle = groundAccent;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(0, GROUND_Y);
-      ctx.lineTo(LOGICAL_W, GROUND_Y);
-      ctx.stroke();
-
-      // Scrolling lunar craters & lane ticks
-      const stripeShift = st.phase === 'playing' || st.phase === 'ready' ? (st.t * (st.phase === 'playing' ? st.speed * 0.85 : 55)) % 80 : 0;
-      ctx.fillStyle = 'rgba(255,255,255,0.09)';
-      for (let gx = -stripeShift; gx < LOGICAL_W + 80; gx += 80) {
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
         ctx.beginPath();
-        ctx.ellipse(gx, GROUND_Y + 34, 24, 7.5, 0, 0, Math.PI * 2);
+        ctx.arc(bb.x - bb.r * 0.34, by - bb.r * 0.34, bb.r * 0.18, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Draw Treats
+      // Layer 4 (1.0x): Beveled SpacePet Racetrack Deck
+      const deckGrad = ctx.createLinearGradient(0, GROUND_Y, 0, LOGICAL_H);
+      deckGrad.addColorStop(0, dist >= 550 ? '#4c1d95' : '#1e3a6b');
+      deckGrad.addColorStop(0.28, groundCol);
+      deckGrad.addColorStop(1, '#071124');
+      ctx.fillStyle = deckGrad;
+      ctx.fillRect(-10, GROUND_Y, LOGICAL_W + 20, LOGICAL_H - GROUND_Y + 20);
+
+      // Glowing deck rail line
+      ctx.strokeStyle = groundAccent;
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(-10, GROUND_Y);
+      ctx.lineTo(LOGICAL_W + 10, GROUND_Y);
+      ctx.stroke();
+      ctx.fillStyle = dist >= 550 ? 'rgba(251,191,36,0.14)' : 'rgba(56,189,248,0.16)';
+      ctx.fillRect(-10, GROUND_Y + 2, LOGICAL_W + 20, 10);
+
+      // Scrolling perspective chevrons & lunar deck markers
+      const stripeShift = (scrollBase * 0.95) % 80;
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 2.5;
+      for (let gx = -stripeShift; gx < LOGICAL_W + 80; gx += 80) {
+        ctx.beginPath();
+        ctx.moveTo(gx + 10, GROUND_Y + 18);
+        ctx.lineTo(gx - 6, GROUND_Y + 34);
+        ctx.lineTo(gx + 10, GROUND_Y + 50);
+        ctx.stroke();
+      }
+
+      // Cinematic Speed Lines during Turbo Dash or Combo Fever (>= 4)
+      if (!reducedMotionRef.current && st.phase === 'playing' && (st.dashTimer > 0 || st.combo >= 4)) {
+        ctx.save();
+        ctx.strokeStyle = st.dashTimer > 0 ? 'rgba(34,211,238,0.34)' : 'rgba(251,191,36,0.22)';
+        ctx.lineWidth = 2;
+        for (let sl = 0; sl < 6; sl++) {
+          const sy = 54 + ((sl * 64 + st.t * 90) % (GROUND_Y - 80));
+          const sx = LOGICAL_W - (((st.t * 950 + sl * 170) % (LOGICAL_W + 140)));
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + (st.dashTimer > 0 ? 96 : 56), sy);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Spotlight platform glow on ready screen so hero shines unobstructed on left
+      if (st.phase === 'ready') {
+        const spot = ctx.createRadialGradient(PLAYER_X, PLAYER_REST_Y - 6, 12, PLAYER_X, PLAYER_REST_Y - 6, 120);
+        spot.addColorStop(0, 'rgba(56,189,248,0.36)');
+        spot.addColorStop(0.6, 'rgba(56,189,248,0.08)');
+        spot.addColorStop(1, 'rgba(56,189,248,0)');
+        ctx.fillStyle = spot;
+        ctx.beginPath();
+        ctx.arc(PLAYER_X, PLAYER_REST_Y - 6, 120, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Draw Treats with volumetric radial halos
       for (const tr of st.treats) {
         const bob = Math.sin(tr.phase) * 4.5;
         ctx.save();
         ctx.translate(tr.x, tr.y + bob);
+        const haloColor =
+          tr.kind === 'shield'
+            ? 'rgba(52,211,153,0.42)'
+            : tr.kind === 'magnet'
+              ? 'rgba(167,139,250,0.42)'
+              : tr.kind === 'perfume'
+                ? 'rgba(251,191,36,0.46)'
+                : 'rgba(253,224,71,0.22)';
+        const halo = ctx.createRadialGradient(0, 0, 4, 0, 0, 22);
+        halo.addColorStop(0, haloColor);
+        halo.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(0, 0, 22, 0, Math.PI * 2);
+        ctx.fill();
+
         if (tr.kind === 'bone') {
           ctx.fillStyle = '#fef3c7';
           ctx.strokeStyle = '#d97706';
@@ -2225,42 +2413,60 @@ export function SpacePetArcadeGame({
           ctx.arc(10, -4, 4, 0, Math.PI * 2);
           ctx.arc(10, 4, 4, 0, Math.PI * 2);
           ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.7)';
+          ctx.fillRect(-6, -2.5, 12, 2);
         } else if (tr.kind === 'fish') {
-          ctx.fillStyle = '#67e8f9';
+          const fGrad = ctx.createLinearGradient(-12, -6, 14, 6);
+          fGrad.addColorStop(0, '#a5f3fc');
+          fGrad.addColorStop(1, '#0284c7');
+          ctx.fillStyle = fGrad;
           ctx.beginPath();
-          ctx.ellipse(0, 0, 11, 6, 0, 0, Math.PI * 2);
+          ctx.ellipse(0, 0, 11.5, 6.2, 0, 0, Math.PI * 2);
           ctx.fill();
           ctx.beginPath();
           ctx.moveTo(9, 0);
-          ctx.lineTo(16, -6);
-          ctx.lineTo(16, 6);
+          ctx.lineTo(17, -6.5);
+          ctx.lineTo(17, 6.5);
           ctx.closePath();
           ctx.fill();
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath();
+          ctx.arc(-6, -1.2, 1.5, 0, Math.PI * 2);
+          ctx.fill();
         } else if (tr.kind === 'shield') {
-          ctx.fillStyle = '#34d399';
+          ctx.fillStyle = '#10b981';
+          ctx.strokeStyle = '#a7f3d0';
+          ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(0, 0, 14, 0, Math.PI * 2);
           ctx.fill();
+          ctx.stroke();
           ctx.fillStyle = '#fff';
           ctx.font = 'bold 13px sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText('🛡', 0, 1);
         } else if (tr.kind === 'magnet') {
-          ctx.fillStyle = '#a78bfa';
+          ctx.fillStyle = '#8b5cf6';
+          ctx.strokeStyle = '#ddd6fe';
+          ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(0, 0, 14, 0, Math.PI * 2);
           ctx.fill();
+          ctx.stroke();
           ctx.fillStyle = '#fff';
           ctx.font = 'bold 13px sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText('🧲', 0, 1);
         } else {
-          ctx.fillStyle = '#fbbf24';
+          ctx.fillStyle = '#f59e0b';
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(0, 0, 14, 0, Math.PI * 2);
           ctx.fill();
+          ctx.stroke();
           ctx.fillStyle = '#0b1b3a';
           ctx.font = 'bold 11px sans-serif';
           ctx.textAlign = 'center';
@@ -2270,28 +2476,29 @@ export function SpacePetArcadeGame({
         ctx.restore();
       }
 
-      // Draw animated Obstacles
+      // Draw animated Obstacles (2.5D shading)
       for (const ob of st.obstacles) {
         ctx.save();
         ctx.translate(ob.x, ob.y);
         if (ob.kind === 'puddle') {
-          ctx.fillStyle = '#713f12';
+          ctx.fillStyle = '#451a03';
+          ctx.strokeStyle = 'rgba(251,146,60,0.45)';
+          ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.ellipse(0, 4, ob.w / 2, ob.h / 2, 0, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = '#a16207';
+          ctx.stroke();
+          ctx.fillStyle = '#92400e';
           ctx.beginPath();
-          ctx.ellipse(-6, 1, ob.w / 3, ob.h / 4, 0, 0, Math.PI * 2);
+          ctx.ellipse(-7, 1, ob.w / 3, ob.h / 4, 0, 0, Math.PI * 2);
           ctx.fill();
-          // Bubbling mud pop
           const bSize = 3 + Math.abs(Math.sin(ob.phase)) * 4;
-          ctx.fillStyle = '#ca8a04';
+          ctx.fillStyle = '#d97706';
           ctx.beginPath();
           ctx.arc(10, -2 - bSize * 0.4, bSize, 0, Math.PI * 2);
           ctx.fill();
         } else if (ob.kind === 'monster') {
-          // Animated wiggling tentacles
-          ctx.strokeStyle = '#9333ea';
+          ctx.strokeStyle = '#7e22ce';
           ctx.lineWidth = 4;
           ctx.lineCap = 'round';
           for (let k = -1; k <= 1; k++) {
@@ -2305,29 +2512,36 @@ export function SpacePetArcadeGame({
             );
             ctx.stroke();
           }
-          ctx.fillStyle = '#6b21a8';
-          ctx.strokeStyle = '#d8b4fe';
-          ctx.lineWidth = 2;
+          const mGrad = ctx.createRadialGradient(-6, -7, 4, 0, 0, 24);
+          mGrad.addColorStop(0, '#a855f7');
+          mGrad.addColorStop(0.65, '#581c87');
+          mGrad.addColorStop(1, '#3b0764');
+          ctx.fillStyle = mGrad;
+          ctx.strokeStyle = '#e9d5ff';
+          ctx.lineWidth = 1.9;
           ctx.beginPath();
           ctx.ellipse(0, 0, 21 + Math.sin(ob.phase * 2) * 1.6, 19 - Math.sin(ob.phase * 2) * 1.4, 0, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
           ctx.fillStyle = '#fde047';
           ctx.beginPath();
-          ctx.arc(-6, -4, 4, 0, Math.PI * 2);
-          ctx.arc(6, -4, 4, 0, Math.PI * 2);
+          ctx.arc(-6, -4, 4.2, 0, Math.PI * 2);
+          ctx.arc(6, -4, 4.2, 0, Math.PI * 2);
           ctx.fill();
-          // Eyes track toward pet on the left
           ctx.fillStyle = '#0f172a';
           ctx.beginPath();
           ctx.arc(-7.5, -4, 1.9, 0, Math.PI * 2);
           ctx.arc(4.5, -4, 1.9, 0, Math.PI * 2);
           ctx.fill();
         } else {
-          // Sparkling soap foam tower
-          ctx.fillStyle = '#e2e8f0';
-          ctx.strokeStyle = '#94a3b8';
-          ctx.lineWidth = 1.8;
+          // Iridescent soap foam tower
+          const fGrad = ctx.createLinearGradient(-16, -24, 18, 22);
+          fGrad.addColorStop(0, '#ffffff');
+          fGrad.addColorStop(0.55, '#bae6fd');
+          fGrad.addColorStop(1, '#94a3b8');
+          ctx.fillStyle = fGrad;
+          ctx.strokeStyle = '#64748b';
+          ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.arc(0, 12, 18, 0, Math.PI * 2);
           ctx.arc(-8, -4, 14, 0, Math.PI * 2);
@@ -2335,31 +2549,43 @@ export function SpacePetArcadeGame({
           ctx.arc(0, -18, 12, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = 'rgba(255,255,255,0.85)';
+          ctx.fillStyle = 'rgba(255,255,255,0.92)';
           ctx.beginPath();
-          ctx.arc(-5, -21, 3.5, 0, Math.PI * 2);
-          ctx.arc(6, -9, 3, 0, Math.PI * 2);
+          ctx.arc(-5, -21, 3.8, 0, Math.PI * 2);
+          ctx.arc(6, -9, 3.2, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
       }
 
-      // Draw Boss ("Rei Embaraço Cósmico") with attack telegraph
+      // Draw Boss ("Rei Embaraço Cósmico") with royal aura & attack telegraph
       if (st.boss.active) {
         ctx.save();
         ctx.translate(st.boss.x, st.boss.y);
         const pulse = 1 + Math.sin(st.t * 6) * 0.04;
         ctx.scale(pulse, pulse);
 
+        const bAura = ctx.createRadialGradient(0, 0, 24, 0, 0, 84);
+        bAura.addColorStop(0, 'rgba(232,121,249,0.34)');
+        bAura.addColorStop(1, 'rgba(88,28,135,0)');
+        ctx.fillStyle = bAura;
+        ctx.beginPath();
+        ctx.arc(0, 0, 84, 0, Math.PI * 2);
+        ctx.fill();
+
         if (st.boss.telegraph > 0) {
-          ctx.strokeStyle = `rgba(250, 204, 21, ${0.4 + st.boss.telegraph * 0.6})`;
+          ctx.strokeStyle = `rgba(250, 204, 21, ${0.42 + st.boss.telegraph * 0.58})`;
           ctx.lineWidth = 4;
           ctx.beginPath();
           ctx.arc(-42, 0, 10 + st.boss.telegraph * 14, 0, Math.PI * 2);
           ctx.stroke();
         }
 
-        ctx.fillStyle = '#581c87';
+        const bossFill = ctx.createRadialGradient(-12, -16, 10, 0, 0, 56);
+        bossFill.addColorStop(0, '#a21caf');
+        bossFill.addColorStop(0.6, '#581c87');
+        bossFill.addColorStop(1, '#2e1065');
+        ctx.fillStyle = bossFill;
         ctx.strokeStyle = st.boss.telegraph > 0.3 ? '#facc15' : '#e879f9';
         ctx.lineWidth = 3.5;
         ctx.beginPath();
@@ -2371,6 +2597,8 @@ export function SpacePetArcadeGame({
 
         // Boss crown
         ctx.fillStyle = '#fbbf24';
+        ctx.strokeStyle = '#b45309';
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.moveTo(-22, -40);
         ctx.lineTo(-16, -60);
@@ -2381,8 +2609,8 @@ export function SpacePetArcadeGame({
         ctx.lineTo(22, -40);
         ctx.closePath();
         ctx.fill();
+        ctx.stroke();
 
-        // Eyes & angry brows
         ctx.fillStyle = '#fde047';
         ctx.beginPath();
         ctx.arc(-14, -8, 8.5, 0, Math.PI * 2);
@@ -2404,42 +2632,63 @@ export function SpacePetArcadeGame({
         ctx.restore();
       }
 
+      // Draw Jetpack Ribbon Trail (Jetpack Joyride feel)
+      if (st.jetTrail.length > 1) {
+        for (let i = 1; i < st.jetTrail.length; i++) {
+          const prev = st.jetTrail[i - 1];
+          const cur = st.jetTrail[i];
+          const ratio = Math.max(0, cur.life / 0.34);
+          ctx.strokeStyle = cur.dashing
+            ? `rgba(34, 211, 238, ${ratio * 0.72})`
+            : `rgba(251, 191, 36, ${ratio * 0.56})`;
+          ctx.lineWidth = 2 + ratio * (cur.dashing ? 11 : 7);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(prev.x, prev.y);
+          ctx.lineTo(cur.x, cur.y);
+          ctx.stroke();
+        }
+      }
+
       // Draw Ozone Bubbles
       for (const b of st.bubbles) {
-        ctx.fillStyle = 'rgba(103, 232, 249, 0.5)';
+        ctx.fillStyle = 'rgba(103, 232, 249, 0.52)';
         ctx.strokeStyle = '#e0f2fe';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.fillStyle = 'rgba(255,255,255,0.9)';
         ctx.beginPath();
-        ctx.arc(b.x - b.r * 0.35, b.y - b.r * 0.35, b.r * 0.25, 0, Math.PI * 2);
+        ctx.arc(b.x - b.r * 0.35, b.y - b.r * 0.35, b.r * 0.27, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Draw Player Hero
+      // Draw Player Hero with WCAG 2.3.1 soft translucent invulnerability (no harsh strobing)
       const readyY = PLAYER_REST_Y - 18 + Math.sin(st.t * 3.5) * 9;
-      if (!(st.invuln > 0 && Math.floor(st.t * 16) % 2 === 0)) {
-        const glidingVisual = st.phase === 'playing' && st.jumpHeld && st.playerVy > 0 && !st.onGround;
-        drawPetHero(
-          ctx,
-          avatarRef.current,
-          PLAYER_X,
-          st.phase === 'ready' ? readyY : st.playerY,
-          st.t,
-          st.phase === 'ready' ? st.t * 9 : st.walkPhase,
-          st.phase === 'ready' ? Math.cos(st.t * 3.5) * 40 : st.playerVy,
-          st.phase === 'ready' ? avatarRef.current.silhouette !== 'cockatiel' : st.onGround,
-          st.shield,
-          st.dashTimer > 0,
-          glidingVisual,
-          st.crouchHeld,
-          st.landSquash,
-          st.happyTimer
-        );
+      const glidingVisual = st.phase === 'playing' && st.jumpHeld && st.playerVy > 0 && !st.onGround;
+      ctx.save();
+      if (st.invuln > 0) {
+        ctx.globalAlpha = 0.58 + Math.sin(st.t * 9) * 0.16;
       }
+      drawPetHero(
+        ctx,
+        avatarRef.current,
+        PLAYER_X,
+        st.phase === 'ready' ? readyY : st.playerY,
+        st.t,
+        st.phase === 'ready' ? st.t * 9 : st.walkPhase,
+        st.phase === 'ready' ? Math.cos(st.t * 3.5) * 40 : st.playerVy,
+        st.phase === 'ready' ? avatarRef.current.silhouette !== 'cockatiel' : st.onGround,
+        st.shield,
+        st.dashTimer > 0,
+        glidingVisual,
+        st.crouchHeld,
+        st.landSquash,
+        st.happyTimer
+      );
+      ctx.restore();
 
       // Draw Particles & shockwave rings
       for (const p of st.particles) {
@@ -2716,27 +2965,44 @@ export function SpacePetArcadeGame({
           onPointerCancel={releaseJump}
         />
 
-        {/* HUD */}
-        <div className="arcade-hud">
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <span className="arcade-hud__pill">⭐ {hud.score} pts</span>
-            <span className="arcade-hud__pill">🚀 {hud.distance} m</span>
-            <span className="arcade-hud__pill">
-              {'❤️'.repeat(Math.max(0, hud.lives))}
-              {hud.shield ? ' 🛡' : ''}
-            </span>
-            {hud.combo >= 2 ? (
-              <span className="arcade-hud__pill arcade-hud__pill--combo">
-                🔥 x{hud.combo}
+        {/* HUD (visible during gameplay, pause & gameover for clean title screen) */}
+        {hud.phase !== 'ready' ? (
+          <div className="arcade-hud">
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <span className="arcade-hud__pill" style={{ color: '#fde047' }}>⭐ {hud.score} pts</span>
+              <span className="arcade-hud__pill">🚀 {hud.distance} m</span>
+              <span className="arcade-hud__pill">
+                {'❤️'.repeat(Math.max(0, hud.lives))}
+                {hud.shield ? ' 🛡' : ''}
               </span>
-            ) : null}
+              {hud.combo >= 2 ? (
+                <span className="arcade-hud__pill arcade-hud__pill--combo">
+                  🔥 x{hud.combo}
+                </span>
+              ) : null}
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <span className="arcade-hud__pill">{hud.biome}</span>
+              {hud.doubleTimer > 0 ? <span className="arcade-hud__pill">2x {Math.ceil(hud.doubleTimer)}s</span> : null}
+              {hud.magnetTimer > 0 ? <span className="arcade-hud__pill">🧲 {Math.ceil(hud.magnetTimer)}s</span> : null}
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <span className="arcade-hud__pill">{hud.biome}</span>
-            {hud.doubleTimer > 0 ? <span className="arcade-hud__pill">2x {Math.ceil(hud.doubleTimer)}s</span> : null}
-            {hud.magnetTimer > 0 ? <span className="arcade-hud__pill">🧲 {Math.ceil(hud.magnetTimer)}s</span> : null}
+        ) : null}
+
+        {/* Orbit Progress Bar toward next Boss */}
+        {hud.phase === 'playing' && !hud.bossActive ? (
+          <div className="arcade-orbit-bar" aria-hidden="true">
+            <span className="arcade-orbit-bar__label">
+              Órbita do Chefe · {Math.min(560, hud.distance % 560)}/560m 👑
+            </span>
+            <div className="arcade-orbit-bar__track">
+              <div
+                className="arcade-orbit-bar__fill"
+                style={{ width: `${Math.min(100, Math.round(((hud.distance % 560) / 560) * 100))}%` }}
+              />
+            </div>
           </div>
-        </div>
+        ) : null}
 
         {/* Combo decay strip */}
         {hud.phase === 'playing' && hud.combo >= 2 ? (
@@ -2764,43 +3030,53 @@ export function SpacePetArcadeGame({
           </div>
         ) : null}
 
-        {/* Ready Overlay */}
-        {hud.phase === 'ready' ? (
-          <div className="arcade-overlay">
-            <span className="badge badge--cyan" style={{ background: 'rgba(34,211,238,0.2)', color: '#67e8f9' }}>
-              <Sparkles size={13} /> SpacePet Odyssey 2.0
-            </span>
-            <h2 style={{ fontSize: 'clamp(1.1rem, 3vw, 1.8rem)', color: '#fff', lineHeight: 1.15 }}>
-              Aventura Estelar de {petName || 'Seu Pet'}!
-            </h2>
-            <p className="arcade-overlay__desc" style={{ fontSize: '0.86rem', color: '#bae6fd', maxWidth: 440 }}>
-              Galope, voe com jetpack, segure para <strong>planar</strong>, mergulhe rápido para
-              desviar e dispare bolhas de ozônio contra os nós e o Rei Embaraço!
-            </p>
-            <div className="arcade-overlay__actions">
-              <button type="button" id="btn-start-arcade" className="btn btn--primary btn--sm" onClick={resetAndStart}>
-                <Play size={16} /> Decolar Agora!
-              </button>
-              {onOpenAvatarBuilder ? (
-                <button
-                  type="button"
-                  className="btn btn--secondary btn--sm"
-                  style={{
-                    background: 'rgba(255,255,255,0.12)',
-                    color: '#fff',
-                    borderColor: 'rgba(255,255,255,0.24)',
-                  }}
-                  onClick={onOpenAvatarBuilder}
-                >
-                  Trocar Espécie
-                </button>
-              ) : null}
+        {/* Ready Overlay — Spotlight Launch Card (leaves hero visible on left on desktop!) */}
+        {hud.phase === 'ready' ? (() => {
+          const activeSil =
+            SILHOUETTE_OPTIONS.find((s) => s.id === avatar.silhouette) || SILHOUETTE_OPTIONS[0];
+          const heroDisplayName = (petName || activeSil.heroName).trim();
+          return (
+            <div className="arcade-overlay arcade-overlay--spotlight">
+              <div className="arcade-launch-card">
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span className="badge badge--cyan" style={{ background: 'rgba(34,211,238,0.2)', color: '#67e8f9' }}>
+                    <Sparkles size={12} /> SpacePet Odyssey
+                  </span>
+                  <span className="hero-callsign-pill">{activeSil.callsign}</span>
+                </div>
+                <h2 style={{ fontSize: 'clamp(1.12rem, 2.8vw, 1.72rem)', color: '#fff', lineHeight: 1.15 }}>
+                  Missão de {heroDisplayName}
+                </h2>
+                <p className="arcade-overlay__desc" style={{ fontSize: '0.84rem', color: '#bae6fd', margin: 0 }}>
+                  Galope, voe com jetpack, segure para <strong>planar</strong>, mergulhe para
+                  desviar e purifique os nós do Rei Embaraço!
+                </p>
+                <div className="arcade-overlay__actions">
+                  <button type="button" id="btn-start-arcade" className="btn btn--primary btn--sm" onClick={resetAndStart}>
+                    <Play size={16} /> Decolar Agora!
+                  </button>
+                  {onOpenAvatarBuilder ? (
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm"
+                      style={{
+                        background: 'rgba(255,255,255,0.12)',
+                        color: '#fff',
+                        borderColor: 'rgba(255,255,255,0.24)',
+                      }}
+                      onClick={onOpenAvatarBuilder}
+                    >
+                      Trocar Herói
+                    </button>
+                  ) : null}
+                </div>
+                <span className="arcade-overlay__hint" style={{ fontSize: '0.71rem', color: '#cbd5e1' }}>
+                  Espaço/↑ = Pular e Planar · ↓ = Agachar · X/→ = Bolha &amp; Turbo · P = Pausa
+                </span>
+              </div>
             </div>
-            <span className="arcade-overlay__hint" style={{ fontSize: '0.73rem', color: '#cbd5e1' }}>
-              Teclado: Espaço/↑ = Pular e Planar · ↓ = Agachar · X/→ = Bolha &amp; Turbo · P = Pausa
-            </span>
-          </div>
-        ) : null}
+          );
+        })() : null}
 
         {/* Paused Overlay */}
         {hud.phase === 'paused' ? (
@@ -2826,38 +3102,48 @@ export function SpacePetArcadeGame({
           </div>
         ) : null}
 
-        {/* Game Over Overlay */}
-        {hud.phase === 'gameover' ? (
-          <div className="arcade-overlay">
-            <span className="badge badge--amber">
-              <Trophy size={13} /> Patente: {getRank(hud.score)}
-            </span>
-            <h2 style={{ fontSize: '1.55rem', color: '#fff' }}>
-              {hud.score} pontos · {hud.distance} m
-            </h2>
-            <p style={{ fontSize: '0.86rem', color: '#bae6fd' }}>
-              Recorde neste aparelho: <strong>{hud.bestLocal} pts</strong> · {hud.questsDone}/4 missões
-            </p>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-              <button type="button" className="btn btn--primary" onClick={resetAndStart}>
-                <RotateCcw size={16} /> Jogar Novamente
-              </button>
-              {!scoreSaved && hud.score >= 20 ? (
-                <button
-                  type="button"
-                  className="btn btn--whatsapp"
-                  disabled={savingScore}
-                  onClick={() => void handleSaveScore()}
-                >
-                  <Trophy size={16} />
-                  {savingScore ? 'Publicando...' : 'Salvar no Ranking SpacePet'}
+        {/* Game Over Overlay with Medal & New Record celebration */}
+        {hud.phase === 'gameover' ? (() => {
+          const medal = getMedal(hud.score);
+          const isNewBest = hud.score > 0 && hud.score >= hud.bestLocal;
+          return (
+            <div className="arcade-overlay">
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center' }}>
+                <span className="arcade-medal-pill" style={{ color: medal.color }}>
+                  <span aria-hidden="true">{medal.emoji}</span>
+                  <span>{medal.label}</span>
+                </span>
+                {isNewBest ? (
+                  <span className="badge badge--mint">🎉 Novo Recorde!</span>
+                ) : null}
+              </div>
+              <h2 style={{ fontSize: 'clamp(1.2rem, 3vw, 1.65rem)', color: '#fff' }}>
+                {hud.score} pts · {hud.distance} m
+              </h2>
+              <p style={{ fontSize: '0.84rem', color: '#bae6fd', margin: 0 }}>
+                {getRank(hud.score)} · {hud.treats} petiscos · {hud.questsDone}/4 missões
+              </p>
+              <div className="arcade-overlay__actions">
+                <button type="button" className="btn btn--primary btn--sm" onClick={resetAndStart}>
+                  <RotateCcw size={16} /> Jogar Novamente
                 </button>
-              ) : scoreSaved ? (
-                <span className="badge badge--mint">Salvo no Ranking!</span>
-              ) : null}
+                {!scoreSaved && hud.score >= 20 ? (
+                  <button
+                    type="button"
+                    className="btn btn--whatsapp btn--sm"
+                    disabled={savingScore}
+                    onClick={() => void handleSaveScore()}
+                  >
+                    <Trophy size={15} />
+                    {savingScore ? 'Publicando...' : 'Publicar no Ranking'}
+                  </button>
+                ) : scoreSaved ? (
+                  <span className="badge badge--mint">Salvo no Ranking!</span>
+                ) : null}
+              </div>
             </div>
-          </div>
-        ) : null}
+          );
+        })() : null}
       </div>
 
       {/* Tactile 3-Button Mobile Arcade Pad */}
@@ -2944,44 +3230,62 @@ export function SpacePetArcadeGame({
         </div>
       </section>
 
-      {/* Public Leaderboard with rendered Avatars */}
+      {/* Hall da Fama & Ranking Galáctico SpacePet */}
       <section className="surface-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
           <h3 style={{ fontSize: '1.02rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Trophy size={18} color="var(--brand-amber)" /> Ranking Galáctico SpacePet
+            <Trophy size={18} color="var(--brand-amber)" /> Hall da Fama SpacePet
           </h3>
-          <span className="badge badge--neutral">Top {leaderboard.length}</span>
+          <span className="badge badge--neutral">
+            {leaderboard.length > 0 ? `Top ${leaderboard.length} Real` : 'Metas do Esquadrão'}
+          </span>
         </div>
-        {leaderboard.length === 0 ? (
-          <p style={{ fontSize: '0.85rem', color: 'var(--ink-secondary)' }}>
-            Seja o primeiro a registrar o recorde do seu pet na galáxia SpacePet!
-          </p>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {leaderboard.slice(0, 10).map((row, idx) => (
-              <div
-                key={row.id}
-                className={`leaderboard-row leaderboard-row--avatar ${idx < 3 ? 'leaderboard-row--top' : ''}`}
-              >
-                <strong style={{ textAlign: 'center' }}>
-                  {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}º`}
-                </strong>
-                <div className="leaderboard-row__avatar">
-                  <PetAvatarSvg config={row.avatarConfig} size={34} />
+        {(() => {
+          type DisplayRow = ArcadeHighscore & { isBenchmark?: boolean; callsign?: string };
+          const rows: DisplayRow[] =
+            leaderboard.length >= 3
+              ? leaderboard.slice(0, 10)
+              : [...leaderboard, ...SQUAD_BENCHMARK_SCORES]
+                  .sort((a, b) => b.score - a.score)
+                  .slice(0, 10);
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {leaderboard.length === 0 ? (
+                <p style={{ fontSize: '0.82rem', color: 'var(--ink-secondary)', marginBottom: 2 }}>
+                  Supere as metas oficiais do <strong>Esquadrão SpacePet</strong> e coloque o nome
+                  do seu pet no topo da galáxia!
+                </p>
+              ) : null}
+              {rows.map((row, idx) => (
+                <div
+                  key={row.id}
+                  className={`leaderboard-row leaderboard-row--avatar ${
+                    row.isBenchmark ? 'leaderboard-row--benchmark' : idx < 3 ? 'leaderboard-row--top' : ''
+                  }`}
+                >
+                  <strong style={{ textAlign: 'center' }}>
+                    {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}º`}
+                  </strong>
+                  <div className="leaderboard-row__avatar">
+                    <PetAvatarSvg config={row.avatarConfig} size={34} />
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <strong>{row.petName}</strong>
+                    {row.isBenchmark ? (
+                      <span className="leaderboard-badge-meta">Meta SpacePet</span>
+                    ) : null}{' '}
+                    <span style={{ color: 'var(--ink-muted)', fontSize: '0.8rem', display: 'inline-block' }}>
+                      {row.callsign ? `${row.callsign} · ` : ''}({row.petBreed}) · {row.distanceM} m
+                    </span>
+                  </div>
+                  <strong className="tabular" style={{ color: 'var(--brand-primary)' }}>
+                    {row.score} pts
+                  </strong>
                 </div>
-                <div style={{ minWidth: 0 }}>
-                  <strong>{row.petName}</strong>{' '}
-                  <span style={{ color: 'var(--ink-muted)', fontSize: '0.8rem' }}>
-                    ({row.petBreed}) · {row.distanceM} m
-                  </span>
-                </div>
-                <strong className="tabular" style={{ color: 'var(--brand-primary)' }}>
-                  {row.score} pts
-                </strong>
-              </div>
-            ))}
-          </div>
-        )}
+              ))}
+            </div>
+          );
+        })()}
       </section>
     </div>
   );

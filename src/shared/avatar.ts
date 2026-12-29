@@ -44,76 +44,98 @@ export const SILHOUETTE_OPTIONS: Array<{
   id: AvatarSilhouette;
   label: string;
   hint: string;
+  heroName: string;
+  callsign: string;
   category: AvatarCategory;
   emoji: string;
 }> = [
   {
     id: 'dog_floppy',
-    label: 'Orelhinha Caída',
+    label: 'Shih Tzu & Golden',
     hint: 'Shih Tzu, Golden, Maltês, Lhasa',
+    heroName: 'Bento',
+    callsign: 'Capitão Espuma',
     category: 'caes',
     emoji: '🐶',
   },
   {
     id: 'dog_pointy',
-    label: 'Orelha em Pé',
-    hint: 'Spitz, Husky, Pastor, Pinscher',
+    label: 'Spitz & Husky',
+    hint: 'Spitz Alemão, Husky, Pastor, Shiba',
+    heroName: 'Luna',
+    callsign: 'Exploradora Polar',
     category: 'caes',
     emoji: '🐕',
   },
   {
     id: 'dog_pug',
-    label: 'Focinho Braqui',
+    label: 'Pug & Bulldog',
     hint: 'Pug, Bulldog Francês, Boston',
+    heroName: 'Thor',
+    callsign: 'Comandante Meteoro',
     category: 'caes',
-    emoji: '🐾',
+    emoji: '🦴',
   },
   {
     id: 'dog_curly',
-    label: 'Cão Cacheado',
-    hint: 'Poodle, Bichon Frisé, Doodle',
+    label: 'Poodle & Bichon',
+    hint: 'Poodle Toy, Bichon Frisé, Doodle',
+    heroName: 'Amora',
+    callsign: 'Piloto Nebulosa',
     category: 'caes',
     emoji: '🐩',
   },
   {
     id: 'dog_dachshund',
-    label: 'Salsicha & Corgi',
-    hint: 'Dachshund, Basset, Corgi',
+    label: 'Dachshund & Corgi',
+    hint: 'Salsicha, Teckel, Basset, Corgi',
+    heroName: 'Paçoca',
+    callsign: 'Foguete Cometa',
     category: 'caes',
     emoji: '🌭',
   },
   {
     id: 'cat',
-    label: 'Felino Elegante',
-    hint: 'Siamês, SRD, Bengal, Korat',
+    label: 'Siamês & Felinos',
+    hint: 'Siamês, Bengal, SRD, Korat',
+    heroName: 'Milo',
+    callsign: 'Agente Estelar',
     category: 'gatos',
     emoji: '🐱',
   },
   {
     id: 'cat_persian',
-    label: 'Felino Peludo',
+    label: 'Persa & Maine Coon',
     hint: 'Persa, Maine Coon, Ragdoll, Angorá',
+    heroName: 'Mel',
+    callsign: 'Duquesa Galáctica',
     category: 'gatos',
     emoji: '🐈',
   },
   {
     id: 'bunny',
-    label: 'Coelhinho Pet',
+    label: 'Coelho Mini Lop',
     hint: 'Mini Lop, Lionhead, Holandês',
+    heroName: 'Pipoca',
+    callsign: 'Saltador Lunar',
     category: 'exoticos',
     emoji: '🐰',
   },
   {
     id: 'hamster',
     label: 'Hamster & Porquinho',
-    hint: 'Sírio, Anão Russo, Porquinho-da-Índia',
+    hint: 'Hamster Sírio, Porquinho-da-Índia',
+    heroName: 'Biscoito',
+    callsign: 'Guardião Quântico',
     category: 'exoticos',
     emoji: '🐹',
   },
   {
     id: 'cockatiel',
-    label: 'Calopsita & Ave',
+    label: 'Calopsita & Aves',
     hint: 'Calopsita, Agapornis, Periquito',
+    heroName: 'Kiwi',
+    callsign: 'Asa Solar',
     category: 'exoticos',
     emoji: '🦜',
   },
@@ -163,6 +185,7 @@ export const POWER_OPTIONS: Array<{ id: AvatarPower; label: string; desc: string
 export interface AvatarPreset {
   id: string;
   name: string;
+  callsign: string;
   breedLabel: string;
   emoji: string;
   config: PetAvatarConfig;
@@ -170,8 +193,9 @@ export interface AvatarPreset {
 
 export const AVATAR_PRESETS: AvatarPreset[] = [
   {
-    id: 'shihtzu_real',
-    name: 'Shih Tzu Real',
+    id: 'bento_shihtzu',
+    name: 'Bento',
+    callsign: 'Capitão Espuma',
     breedLabel: 'Shih Tzu',
     emoji: '🐶',
     config: {
@@ -184,8 +208,9 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
     },
   },
   {
-    id: 'poodle_pompom',
-    name: 'Poodle Pompom',
+    id: 'amora_poodle',
+    name: 'Amora',
+    callsign: 'Piloto Nebulosa',
     breedLabel: 'Poodle Toy',
     emoji: '🐩',
     config: {
@@ -198,8 +223,9 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
     },
   },
   {
-    id: 'salsicha_turbo',
-    name: 'Salsicha Turbo',
+    id: 'pacoca_dachshund',
+    name: 'Paçoca',
+    callsign: 'Foguete Cometa',
     breedLabel: 'Dachshund',
     emoji: '🌭',
     config: {
@@ -212,8 +238,39 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
     },
   },
   {
-    id: 'persa_imperial',
-    name: 'Persa Imperial',
+    id: 'luna_spitz',
+    name: 'Luna',
+    callsign: 'Exploradora Polar',
+    breedLabel: 'Spitz Alemão',
+    emoji: '🐕',
+    config: {
+      silhouette: 'dog_pointy',
+      coatColor: '#D98A3C',
+      pattern: 'white_chest',
+      helmet: 'crystal_bubble',
+      accessory: 'bandana',
+      power: 'comet_dash',
+    },
+  },
+  {
+    id: 'thor_pug',
+    name: 'Thor',
+    callsign: 'Comandante Meteoro',
+    breedLabel: 'Pug',
+    emoji: '🦴',
+    config: {
+      silhouette: 'dog_pug',
+      coatColor: '#EDD5B3',
+      pattern: 'solid',
+      helmet: 'neon_visor',
+      accessory: 'gravata',
+      power: 'shield_argan',
+    },
+  },
+  {
+    id: 'mel_persa',
+    name: 'Mel',
+    callsign: 'Duquesa Galáctica',
     breedLabel: 'Gato Persa',
     emoji: '🐈',
     config: {
@@ -226,8 +283,9 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
     },
   },
   {
-    id: 'coelhinho_lunar',
-    name: 'Coelhinho Lunar',
+    id: 'pipoca_bunny',
+    name: 'Pipoca',
+    callsign: 'Saltador Lunar',
     breedLabel: 'Mini Lop',
     emoji: '🐰',
     config: {
@@ -240,8 +298,9 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
     },
   },
   {
-    id: 'calopsita_estelar',
-    name: 'Calopsita Estelar',
+    id: 'kiwi_cockatiel',
+    name: 'Kiwi',
+    callsign: 'Asa Solar',
     breedLabel: 'Calopsita',
     emoji: '🦜',
     config: {
@@ -254,6 +313,40 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
     },
   },
 ];
+
+export const POPULAR_PET_NAMES: string[] = [
+  'Bento',
+  'Luna',
+  'Mel',
+  'Thor',
+  'Amora',
+  'Paçoca',
+  'Milo',
+  'Pipoca',
+  'Kiwi',
+  'Biscoito',
+  'Theo',
+  'Cacau',
+];
+
+const LEGACY_GENERIC_NAMES = new Set([
+  '',
+  'seu pet',
+  'astronauta',
+  'spacepet',
+  'shih tzu real',
+  'poodle pompom',
+  'salsicha turbo',
+  'persa imperial',
+  'coelhinho lunar',
+  'calopsita estelar',
+]);
+
+const DEFAULT_ROSTER_NAMES = new Set(
+  SILHOUETTE_OPTIONS.map((s) => s.heroName.toLowerCase()).concat(
+    AVATAR_PRESETS.map((p) => p.name.toLowerCase())
+  )
+);
 
 const VALID_SILHOUETTES = new Set<AvatarSilhouette>(SILHOUETTE_OPTIONS.map((s) => s.id));
 const VALID_PATTERNS = new Set<AvatarPattern>(PATTERN_OPTIONS.map((p) => p.id));
@@ -277,6 +370,24 @@ function norm(input?: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
+}
+
+export function isDefaultRosterName(name: string | null | undefined): boolean {
+  const clean = (name || '').trim().toLowerCase();
+  return LEGACY_GENERIC_NAMES.has(clean) || DEFAULT_ROSTER_NAMES.has(clean);
+}
+
+export function normalizeHeroPetName(
+  savedName: string | null | undefined,
+  silhouette: AvatarSilhouette = 'dog_floppy'
+): string {
+  const trimmed = (savedName || '').trim();
+  const fallback =
+    SILHOUETTE_OPTIONS.find((s) => s.id === silhouette)?.heroName || 'Bento';
+  if (!trimmed || LEGACY_GENERIC_NAMES.has(trimmed.toLowerCase())) {
+    return fallback;
+  }
+  return trimmed.slice(0, 28);
 }
 
 export function defaultAvatarFromPet(pet?: {
