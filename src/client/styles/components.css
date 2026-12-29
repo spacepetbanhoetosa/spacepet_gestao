@@ -2832,6 +2832,317 @@ dialog.space-dialog[open] {
   }
 }
 
+/* Holographic Jarvis Orb & Interactive Command HUD */
+.briefing-header__identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.jarvis-orb-btn {
+  border: none;
+  padding: 0;
+  background: transparent;
+  border-radius: 999px;
+  cursor: pointer;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.16s ease;
+}
+
+.jarvis-orb-btn:hover {
+  transform: scale(1.04);
+}
+
+.jarvis-orb-btn:focus-visible {
+  outline: 3px solid #0284c7;
+  outline-offset: 3px;
+}
+
+.jarvis-orb-wrap {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.jarvis-command-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.jarvis-command-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jarvis-mic-btn {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(2, 132, 199, 0.35);
+  background: linear-gradient(135deg, #0b1f44 0%, #0369a1 100%);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.8rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.jarvis-mic-btn--listening {
+  background: linear-gradient(135deg, #be123c 0%, #9333ea 100%);
+  border-color: transparent;
+  animation: spacepet-pulse 1.2s ease-in-out infinite;
+}
+
+.jarvis-command-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: max(0.9rem, 1em);
+}
+
+.jarvis-command-input:focus-visible {
+  outline: 2px solid #0284c7;
+  outline-offset: 1px;
+}
+
+.jarvis-prompt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.jarvis-reply-card {
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, rgba(11, 31, 68, 0.96), rgba(15, 86, 119, 0.92));
+  color: #f8fafc;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jarvis-reply-card__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: #bae6fd;
+}
+
+.jarvis-reply-card__text {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+/* Ajustes — Voice & Jarvis Assistant Studio */
+.voice-studio-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  scroll-margin-top: 84px;
+}
+
+.voice-studio-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.voice-studio-identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.voice-studio-fieldset {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.voice-studio-legend {
+  font-weight: 800;
+  font-size: 0.84rem;
+  color: var(--ink-primary);
+  padding: 0 6px;
+}
+
+.voice-studio-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.voice-radio-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 48px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.voice-radio-card--selected {
+  border-color: #0284c7;
+  background: rgba(2, 132, 199, 0.08);
+}
+
+.voice-radio-card input[type='radio'] {
+  margin-top: 3px;
+  accent-color: #0284c7;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+}
+
+.voice-radio-card__title {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+.voice-radio-card__desc {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.voice-piper-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.voice-piper-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+}
+
+.voice-piper-row--selected {
+  border-color: #0284c7;
+  background: rgba(2, 132, 199, 0.08);
+}
+
+.voice-select-native {
+  width: 100%;
+  min-height: 48px;
+  font: inherit;
+  font-size: max(1rem, 1em);
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+}
+
+.voice-select-native:focus-visible {
+  outline: 3px solid #0284c7;
+  outline-offset: 2px;
+}
+
+@supports (appearance: base-select) {
+  .voice-select-native,
+  .voice-select-native::picker(select) {
+    appearance: base-select;
+  }
+
+  .voice-select-native::picker(select) {
+    background: var(--bg-surface);
+    color: var(--ink-primary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 0.35rem;
+  }
+
+  .voice-select-native option {
+    padding: 0.5rem 0.65rem;
+    border-radius: 8px;
+  }
+}
+
+.voice-progress-bar {
+  height: 8px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+}
+
+.voice-progress-bar__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0ea5e9, #10b981);
+  transition: width 0.2s ease;
+}
+
+.voice-range-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.voice-range-row input[type='range'] {
+  width: 100%;
+  accent-color: #0284c7;
+  min-height: 36px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jarvis-mic-btn--listening,
+  .voice-progress-bar__fill {
+    animation: none;
+    transition: none;
+  }
+}
+
+
 
 
 

@@ -11,20 +11,22 @@ import {
   type ParsedImportRow,
 } from '../shared/bulkImport';
 import { defaultAvatarFromPet, sanitizeAvatarConfig } from '../shared/avatar';
-import type {
-  Appointment,
-  AppointmentMessage,
-  AppointmentServiceLine,
-  AppointmentStatus,
-  ArcadeHighscore,
-  FinanceAppointmentRecord,
-  FinancialEntry,
-  PackagePlan,
-  Pet,
-  ServiceCatalogItem,
-  ShopSettings,
-  Subscription,
-  Tutor,
+import {
+  DEFAULT_ASSISTANT_CONFIG,
+  type Appointment,
+  type AppointmentMessage,
+  type AppointmentServiceLine,
+  type AppointmentStatus,
+  type ArcadeHighscore,
+  type AssistantConfig,
+  type FinanceAppointmentRecord,
+  type FinancialEntry,
+  type PackagePlan,
+  type Pet,
+  type ServiceCatalogItem,
+  type ShopSettings,
+  type Subscription,
+  type Tutor,
 } from '../shared/types';
 
 function sanitizePhotoUrl(input: unknown): string | null | undefined {
@@ -191,6 +193,68 @@ app.use('/api/*', async (c, next) => {
 });
 
 // Helpers to map D1 rows -> Typed Domain Objects
+function sanitizeAssistantConfig(raw: unknown): AssistantConfig {
+  const input =
+    typeof raw === 'string'
+      ? safeJsonParse<Partial<AssistantConfig>>(raw, {})
+      : raw && typeof raw === 'object'
+        ? (raw as Partial<AssistantConfig>)
+        : {};
+  const persona =
+    input.persona === 'jarvis' || input.persona === 'stella' || input.persona === 'direto'
+      ? input.persona
+      : DEFAULT_ASSISTANT_CONFIG.persona;
+  const engine =
+    input.engine === 'cloud_neural' ||
+    input.engine === 'piper_local' ||
+    input.engine === 'browser_native'
+      ? input.engine
+      : DEFAULT_ASSISTANT_CONFIG.engine;
+  const validPiper = new Set([
+    'pt_BR-faber-medium',
+    'pt_BR-helena-medium',
+    'pt_BR-cadu-medium',
+    'pt_BR-jeff-medium',
+    'pt_BR-edresson-low',
+  ]);
+  const piperVoiceId = validPiper.has(String(input.piperVoiceId))
+    ? (input.piperVoiceId as AssistantConfig['piperVoiceId'])
+    : DEFAULT_ASSISTANT_CONFIG.piperVoiceId;
+  const acousticProfile =
+    input.acousticProfile === 'jarvis_hud' ||
+    input.acousticProfile === 'studio_warm' ||
+    input.acousticProfile === 'pure'
+      ? input.acousticProfile
+      : DEFAULT_ASSISTANT_CONFIG.acousticProfile;
+  const cloudLangVariant = input.cloudLangVariant === 'pt-PT' ? 'pt-PT' : 'pt-BR';
+  const rateNum = Number(input.rate);
+  const pitchNum = Number(input.pitch);
+  return {
+    persona,
+    assistantName:
+      typeof input.assistantName === 'string' && input.assistantName.trim()
+        ? input.assistantName.trim().slice(0, 32)
+        : DEFAULT_ASSISTANT_CONFIG.assistantName,
+    commanderTitle:
+      typeof input.commanderTitle === 'string' && input.commanderTitle.trim()
+        ? input.commanderTitle.trim().slice(0, 48)
+        : DEFAULT_ASSISTANT_CONFIG.commanderTitle,
+    engine,
+    piperVoiceId,
+    nativeVoiceUri: typeof input.nativeVoiceUri === 'string' ? input.nativeVoiceUri.slice(0, 240) : '',
+    cloudLangVariant,
+    acousticProfile,
+    rate: Number.isFinite(rateNum) ? Math.min(1.5, Math.max(0.9, rateNum)) : DEFAULT_ASSISTANT_CONFIG.rate,
+    pitch: Number.isFinite(pitchNum)
+      ? Math.min(1.15, Math.max(0.85, pitchNum))
+      : DEFAULT_ASSISTANT_CONFIG.pitch,
+    chimesEnabled:
+      typeof input.chimesEnabled === 'boolean'
+        ? input.chimesEnabled
+        : DEFAULT_ASSISTANT_CONFIG.chimesEnabled,
+  };
+}
+
 function mapSettings(row: Record<string, unknown> | null, envTeamPin?: string): ShopSettings {
   if (!row) {
     return {
@@ -210,6 +274,7 @@ function mapSettings(row: Record<string, unknown> | null, envTeamPin?: string): 
       cloudWhatsappEnabled: false,
       demoMode: true,
       pinConfigured: Boolean(envTeamPin && envTeamPin.trim().length > 0),
+      assistantConfig: { ...DEFAULT_ASSISTANT_CONFIG },
     };
   }
   return {
@@ -229,6 +294,7 @@ function mapSettings(row: Record<string, unknown> | null, envTeamPin?: string): 
     cloudWhatsappEnabled: Boolean(row.cloud_whatsapp_enabled),
     demoMode: !Boolean(row.demo_cleared),
     pinConfigured: Boolean(row.pin_hash || (envTeamPin && envTeamPin.trim().length > 0)),
+    assistantConfig: sanitizeAssistantConfig(row.assistant_config_json),
   };
 }
 
@@ -2469,6 +2535,9 @@ app.post('/api/whatsapp/send', async (c) => {
 app.put('/api/settings', async (c) => {
   const body = await c.req.json<Partial<ShopSettings>>();
   const now = new Date().toISOString();
+  const sanitizedAssistant = body.assistantConfig
+    ? JSON.stringify(sanitizeAssistantConfig(body.assistantConfig))
+    : null;
   await c.env.DB.prepare(
     `UPDATE shop_settings
      SET shop_name = COALESCE(?, shop_name),
@@ -2484,6 +2553,7 @@ app.put('/api/settings', async (c) => {
          vehicle_max_capacity = COALESCE(?, vehicle_max_capacity),
          max_pet_minutes_onboard = COALESCE(?, max_pet_minutes_onboard),
          groomers_json = COALESCE(?, groomers_json),
+         assistant_config_json = COALESCE(?, assistant_config_json),
          updated_at = ?
      WHERE id = 'default'`
   )
@@ -2501,6 +2571,7 @@ app.put('/api/settings', async (c) => {
       body.vehicleMaxCapacity != null ? Number(body.vehicleMaxCapacity) : null,
       body.maxPetMinutesOnboard != null ? Number(body.maxPetMinutesOnboard) : null,
       body.groomers ? JSON.stringify(body.groomers) : null,
+      sanitizedAssistant,
       now
     )
     .run();
@@ -2509,6 +2580,70 @@ app.put('/api/settings', async (c) => {
     .bind('default')
     .first();
   return c.json({ settings: mapSettings(row as Record<string, unknown> | null, c.env.TEAM_PIN) });
+});
+
+// Free Neural Cloud TTS Proxy with Cloudflare Edge Caching (protected by TEAM_PIN middleware)
+app.get('/api/tts/stream', async (c) => {
+  const rawText = (c.req.query('text') || '').replace(/\s+/g, ' ').trim();
+  if (!rawText) {
+    return c.json({ error: 'Parâmetro text é obrigatório.' }, 400);
+  }
+  const cleanText = rawText.slice(0, 220);
+  const rawLang = (c.req.query('tl') || 'pt-BR').trim();
+  const tl = rawLang === 'pt-PT' ? 'pt-PT' : 'pt-BR';
+
+  const cacheUrl = `https://spacepet-tts-cache.local/v1/stream?tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(cleanText)}`;
+  const cacheKey = new Request(cacheUrl, { method: 'GET' });
+  const edgeCache = (caches as unknown as { default?: Cache }).default;
+
+  if (edgeCache) {
+    try {
+      const hit = await edgeCache.match(cacheKey);
+      if (hit) return hit;
+    } catch {
+      // Cache lookup failed; continue to upstream fetch
+    }
+  }
+
+  const upstreamUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(tl)}&client=gtx&q=${encodeURIComponent(cleanText)}`;
+  let upstreamRes: Response;
+  try {
+    upstreamRes = await fetch(upstreamUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0',
+      },
+    });
+  } catch {
+    return c.json({ error: 'Serviço de voz neural temporariamente indisponível.' }, 502);
+  }
+
+  if (!upstreamRes.ok) {
+    return c.json({ error: `Falha no motor de voz (${upstreamRes.status}).` }, 502);
+  }
+
+  const audioBytes = await upstreamRes.arrayBuffer();
+  if (!audioBytes.byteLength) {
+    return c.json({ error: 'Áudio neural vazio.' }, 502);
+  }
+
+  const response = new Response(audioBytes, {
+    status: 200,
+    headers: {
+      'Content-Type': 'audio/mpeg',
+      'Cache-Control': 'public, max-age=86400',
+      'X-SpacePet-Tts-Engine': 'cloud_neural',
+    },
+  });
+
+  if (edgeCache) {
+    try {
+      c.executionCtx.waitUntil(edgeCache.put(cacheKey, response.clone()));
+    } catch {
+      // Ignore cache write errors in local test harnesses
+    }
+  }
+
+  return response;
 });
 
 // Batch Onboarding Import (deduplicates tutors by normalized phone digits)

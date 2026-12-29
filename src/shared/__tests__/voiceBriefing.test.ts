@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  answerAssistantQuery,
   buildExecutiveBriefing,
   formatBrlForSpeech,
   formatTimeForSpeech,
@@ -332,3 +333,85 @@ describe('buildExecutiveBriefing', () => {
     expect(res.segments.map((s) => s.text).join(' ')).not.toContain('NaN');
   });
 });
+
+describe('assistant personas and bidirectional queries', () => {
+  it('customizes opening and closing scripts for jarvis, stella and direto personas', () => {
+    const payload = makeBasePayload();
+    const jarvis = buildExecutiveBriefing({
+      payload,
+      selectedDate: '2026-12-28',
+      mode: 'completo',
+      persona: 'jarvis',
+      assistantName: 'J.A.R.V.I.S.',
+      commanderTitle: 'Comandante Valéria',
+      nowHour: 9,
+    });
+    const stella = buildExecutiveBriefing({
+      payload,
+      selectedDate: '2026-12-28',
+      mode: 'completo',
+      persona: 'stella',
+      assistantName: 'Stella',
+      nowHour: 9,
+    });
+    const direto = buildExecutiveBriefing({
+      payload,
+      selectedDate: '2026-12-28',
+      mode: 'completo',
+      persona: 'direto',
+      nowHour: 9,
+    });
+
+    expect(jarvis.segments[0].text).toContain('Comandante Valéria');
+    expect(jarvis.segments[jarvis.segments.length - 1].text).toContain('sob seu comando');
+    expect(stella.segments[0].text).toContain('Stella');
+    expect(direto.segments[0].text).toContain('Bom dia, Valéria');
+  });
+
+  it('answers natural pt-BR operational voice queries accurately', () => {
+    const payload = makeBasePayload();
+
+    const ready = answerAssistantQuery({
+      query: 'Quem está pronto para entrega?',
+      payload,
+      selectedDate: '2026-12-28',
+      persona: 'jarvis',
+      commanderTitle: 'Comandante Valéria',
+      nowHour: 10,
+    });
+    expect(ready.intent).toBe('prontos');
+    expect(ready.stageFilter).toBe('prontos');
+    expect(ready.spokenLines.join(' ')).toContain('Luna');
+
+    const alerts = answerAssistantQuery({
+      query: 'Tem recado ou alergia hoje?',
+      payload,
+      selectedDate: '2026-12-28',
+      persona: 'jarvis',
+      nowHour: 10,
+    });
+    expect(alerts.intent).toBe('alertas_recados');
+    expect(alerts.appointmentId).toBe('appt-1');
+
+    const cash = answerAssistantQuery({
+      query: 'Abrir caixa e ver quanto falta receber',
+      payload,
+      selectedDate: '2026-12-28',
+      persona: 'stella',
+      nowHour: 10,
+    });
+    expect(cash.intent).toBe('caixa_contas');
+    expect(cash.href).toBe('/financeiro');
+    expect(cash.spokenLines.join(' ')).toContain('160 reais');
+
+    const newMission = answerAssistantQuery({
+      query: 'Lançar missão agora',
+      payload,
+      selectedDate: '2026-12-28',
+      persona: 'jarvis',
+      nowHour: 10,
+    });
+    expect(newMission.openNewMission).toBe(true);
+  });
+});
+
