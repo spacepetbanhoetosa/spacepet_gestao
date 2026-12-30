@@ -278,10 +278,11 @@ export interface LiveAlert {
 export type AssistantPersonaId = 'jarvis' | 'stella' | 'direto';
 export type AssistantVoiceEngine = 'cloud_neural' | 'piper_local' | 'browser_native';
 export type CloudVoiceId =
-  | 'brian_jarvis_hd'
-  | 'giuseppe_executivo_hd'
-  | 'william_mordomo_hd'
+  | 'antonio_jarvis_hd'
+  | 'antonio_comercial_hd'
+  | 'antonio_mordomo_hd'
   | 'thalita_stella_hd'
+  | 'thalita_natural_hd'
   | 'francisca_studio_hd'
   | 'duarte_portugal_hd';
 export type PiperVoiceId =
@@ -297,82 +298,137 @@ export interface CloudVoiceMeta {
   upstreamVoice: string;
   xmlLang: 'pt-BR' | 'pt-PT';
   label: string;
+  shortLabel: string;
+  localeBadge: 'pt-BR Nativo' | 'pt-PT Portugal';
   gender: 'Masculina' | 'Feminina';
   tag: string;
   desc: string;
+  basePitchHz?: number;
+  baseRatePct?: number;
+  hedged?: boolean;
   recommendedFor?: AssistantPersonaId;
 }
 
 export const CLOUD_NEURAL_VOICES: CloudVoiceMeta[] = [
   {
-    id: 'brian_jarvis_hd',
-    upstreamVoice: 'en-US-BrianMultilingualNeural',
+    id: 'antonio_jarvis_hd',
+    upstreamVoice: 'pt-BR-AntonioNeural',
     xmlLang: 'pt-BR',
-    label: 'Brian Barítono HD',
+    label: 'Antônio Barítono HD',
+    shortLabel: 'Antônio Barítono',
+    localeBadge: 'pt-BR Nativo',
     gender: 'Masculina',
-    tag: 'Cinema J.A.R.V.I.S.',
-    desc: 'Barítono profundo, calmo e cinematográfico falando Português do Brasil (24 kHz / 96 kbps).',
+    tag: 'J.A.R.V.I.S. Oficial',
+    desc: 'Barítono masculino 100% nativo em Português do Brasil, grave, calmo e cinematográfico (24 kHz / 96 kbps).',
+    basePitchHz: -7,
+    baseRatePct: 2,
+    hedged: true,
     recommendedFor: 'jarvis',
   },
   {
-    id: 'giuseppe_executivo_hd',
-    upstreamVoice: 'it-IT-GiuseppeMultilingualNeural',
+    id: 'antonio_comercial_hd',
+    upstreamVoice: 'pt-BR-AntonioNeural',
     xmlLang: 'pt-BR',
-    label: 'Giuseppe Executivo HD',
+    label: 'Antônio Comercial HD',
+    shortLabel: 'Antônio Comercial',
+    localeBadge: 'pt-BR Nativo',
     gender: 'Masculina',
-    tag: 'Comercial Quente',
-    desc: 'Timbre masculino encorpado e ultra-ágil estilo locução comercial brasileira.',
+    tag: 'Executivo Ágil',
+    desc: 'Locução masculina brasileira natural, dinâmica e articulada estilo comercial de TV e rádio.',
+    basePitchHz: 0,
+    baseRatePct: 7,
+    hedged: true,
     recommendedFor: 'direto',
   },
   {
-    id: 'william_mordomo_hd',
-    upstreamVoice: 'fr-FR-RemyMultilingualNeural',
+    id: 'antonio_mordomo_hd',
+    upstreamVoice: 'pt-BR-AntonioNeural',
     xmlLang: 'pt-BR',
-    label: 'Rémy Mordomo HD',
+    label: 'Antônio Mordomo HD',
+    shortLabel: 'Antônio Mordomo',
+    localeBadge: 'pt-BR Nativo',
     gender: 'Masculina',
-    tag: 'Mordomo Europeu',
-    desc: 'Cadência refinada europeia estilo mordomo de cinema falando Português fluente.',
+    tag: 'Mordomo Clássico',
+    desc: 'Timbre masculino brasileiro profundo, sereno e pausado estilo mordomo clássico de cinema.',
+    basePitchHz: -11,
+    baseRatePct: -2,
+    hedged: true,
   },
   {
     id: 'thalita_stella_hd',
     upstreamVoice: 'pt-BR-ThalitaMultilingualNeural',
     xmlLang: 'pt-BR',
     label: 'Thalita DragonHD',
+    shortLabel: 'Thalita DragonHD',
+    localeBadge: 'pt-BR Nativo',
     gender: 'Feminina',
     tag: 'S.T.E.L.L.A. Oficial',
-    desc: 'Voz neural brasileira de última geração, calorosa, expressiva e natural.',
+    desc: 'Voz neural brasileira DragonHD de última geração, calorosa, expressiva e natural.',
+    basePitchHz: 0,
+    baseRatePct: 0,
     recommendedFor: 'stella',
+  },
+  {
+    id: 'thalita_natural_hd',
+    upstreamVoice: 'pt-BR-ThalitaNeural',
+    xmlLang: 'pt-BR',
+    label: 'Thalita Suave HD',
+    shortLabel: 'Thalita Suave',
+    localeBadge: 'pt-BR Nativo',
+    gender: 'Feminina',
+    tag: 'Conversa Natural',
+    desc: 'Modelo neural brasileiro dedicado, timbre suave, acolhedor e fluido para briefings longos.',
+    basePitchHz: 0,
+    baseRatePct: 2,
   },
   {
     id: 'francisca_studio_hd',
     upstreamVoice: 'pt-BR-FranciscaNeural',
     xmlLang: 'pt-BR',
     label: 'Francisca Studio HD',
+    shortLabel: 'Francisca Studio',
+    localeBadge: 'pt-BR Nativo',
     gender: 'Feminina',
     tag: 'Executiva Brasil',
     desc: 'Locução comercial brasileira cristalina, articulada e rápida.',
+    basePitchHz: 0,
+    baseRatePct: 3,
   },
   {
     id: 'duarte_portugal_hd',
     upstreamVoice: 'pt-PT-DuarteNeural',
     xmlLang: 'pt-PT',
-    label: 'Duarte Clássico HD',
+    label: 'Duarte Lisboa HD',
+    shortLabel: 'Duarte (pt-PT)',
+    localeBadge: 'pt-PT Portugal',
     gender: 'Masculina',
-    tag: 'Português Europeu',
-    desc: 'Voz masculina executiva com sotaque clássico de Lisboa.',
+    tag: 'Sotaque Europeu',
+    desc: 'Opção internacional: voz masculina executiva com sotaque europeu de Lisboa (Portugal).',
+    basePitchHz: -2,
+    baseRatePct: 2,
   },
 ];
 
 export const VALID_CLOUD_VOICE_IDS = new Set<string>(CLOUD_NEURAL_VOICES.map((v) => v.id));
 
+const LEGACY_CLOUD_VOICE_MAP: Record<string, CloudVoiceId> = {
+  brian_jarvis_hd: 'antonio_jarvis_hd',
+  giuseppe_executivo_hd: 'antonio_comercial_hd',
+  william_mordomo_hd: 'antonio_mordomo_hd',
+};
+
 export function resolveCloudVoiceId(input: Partial<AssistantConfig>): CloudVoiceId {
-  if (input.cloudVoiceId && VALID_CLOUD_VOICE_IDS.has(String(input.cloudVoiceId))) {
-    return input.cloudVoiceId;
+  const rawId = typeof input.cloudVoiceId === 'string' ? input.cloudVoiceId : '';
+  if (rawId && VALID_CLOUD_VOICE_IDS.has(rawId)) {
+    return rawId as CloudVoiceId;
+  }
+  if (rawId && rawId in LEGACY_CLOUD_VOICE_MAP) {
+    return LEGACY_CLOUD_VOICE_MAP[rawId];
   }
   if (input.cloudLangVariant === 'pt-PT') return 'duarte_portugal_hd';
   if (input.persona === 'stella') return 'thalita_stella_hd';
-  if (input.persona === 'direto') return 'giuseppe_executivo_hd';
-  return 'brian_jarvis_hd';
+  if (input.persona === 'direto') return 'antonio_comercial_hd';
+  return 'antonio_jarvis_hd';
 }
 
 export interface AssistantConfig {
@@ -395,13 +451,13 @@ export const DEFAULT_ASSISTANT_CONFIG: AssistantConfig = {
   assistantName: 'J.A.R.V.I.S.',
   commanderTitle: 'Comandante Valéria',
   engine: 'cloud_neural',
-  cloudVoiceId: 'brian_jarvis_hd',
+  cloudVoiceId: 'antonio_jarvis_hd',
   piperVoiceId: 'pt_BR-faber-medium',
   nativeVoiceUri: '',
   cloudLangVariant: 'pt-BR',
   acousticProfile: 'jarvis_hud',
-  rate: 1.04,
-  pitch: 0.98,
+  rate: 1.02,
+  pitch: 1.0,
   chimesEnabled: true,
 };
 

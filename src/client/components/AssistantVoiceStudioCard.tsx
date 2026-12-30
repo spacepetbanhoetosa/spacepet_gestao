@@ -62,7 +62,7 @@ const ENGINE_OPTIONS: Array<{
   {
     id: 'cloud_neural',
     title: 'Estúdio Neural 24 kHz HD (Recomendado)',
-    desc: '6 atores neurais de cinema gratuitos, 96 kbps, zero download e cache na borda Cloudflare.',
+    desc: '6 vozes 100% nativas do Brasil (pt-BR) + 1 de Portugal (pt-PT) em 24 kHz / 96 kbps, zero download e cache na borda.',
   },
   {
     id: 'piper_local',
@@ -129,10 +129,10 @@ export function AssistantVoiceStudioCard() {
 
   const buildSampleLine = (persona = cfg.persona, name = cfg.assistantName) =>
     persona === 'jarvis'
-      ? `Sistemas da estação online, ${cfg.commanderTitle}. Aqui é ${name.replace(/\./g, '')}. Áudio neural de alta definição calibrado e pronto para o seu comando.`
+      ? `Sistemas da estação online, ${cfg.commanderTitle}. Aqui é o ${name}. Locução neural brasileira de alta definição calibrada e pronta para o seu comando.`
       : persona === 'stella'
-        ? `Olá, ${cfg.commanderTitle}! Aqui é a ${name}. Esta é uma prévia da minha nova voz de estúdio na estação SpacePet.`
-        : `Olá, ${cfg.commanderTitle}. Teste de locução concluído. A central SpacePet está pronta para o briefing.`;
+        ? `Olá, ${cfg.commanderTitle}! Aqui é a ${name}. Esta é uma prévia da minha voz neural brasileira de estúdio na estação SpacePet.`
+        : `Olá, ${cfg.commanderTitle}. Teste de locução em Português do Brasil concluído. Central SpacePet pronta para o briefing.`;
 
   const handlePersonaChange = (persona: AssistantPersonaId) => {
     const meta = PERSONA_OPTIONS.find((p) => p.id === persona);
@@ -140,8 +140,8 @@ export function AssistantVoiceStudioCard() {
       persona === 'stella'
         ? 'thalita_stella_hd'
         : persona === 'direto'
-          ? 'giuseppe_executivo_hd'
-          : 'brian_jarvis_hd';
+          ? 'antonio_comercial_hd'
+          : 'antonio_jarvis_hd';
     patch({
       persona,
       assistantName: meta?.defaultName || cfg.assistantName,
@@ -356,8 +356,10 @@ export function AssistantVoiceStudioCard() {
         {cfg.engine === 'cloud_neural' ? (
           <div className="voice-piper-list">
             <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
-              Escolha o ator vocal de estúdio (24 kHz / 96 kbps MP3). Velocidade e tom são
-              sintetizados nativamente pela rede neural sem distorção metálica.
+              Todas as vozes marcadas como <strong>pt-BR Nativo</strong> usam modelos neurais
+              brasileiros autênticos (24 kHz / 96 kbps, zero sotaque estrangeiro). Para mais 4
+              timbres masculinos brasileiros (Faber, Cadu, Jeff e Edresson), use a aba{' '}
+              <strong>Neural Local Offline (IA Piper ONNX)</strong>.
             </p>
             <div className="voice-cloud-grid">
               {CLOUD_NEURAL_VOICES.map((actor) => {
@@ -383,6 +385,15 @@ export function AssistantVoiceStudioCard() {
                       <span>
                         <span className="voice-cloud-card__head">
                           <span className="voice-radio-card__title">{actor.label}</span>
+                          <span
+                            className={`voice-locale-badge ${
+                              actor.xmlLang === 'pt-PT'
+                                ? 'voice-locale-badge--pt'
+                                : 'voice-locale-badge--br'
+                            }`}
+                          >
+                            {actor.localeBadge}
+                          </span>
                           <span className="voice-actor-tag">{actor.tag}</span>
                         </span>
                         <span className="voice-radio-card__desc">

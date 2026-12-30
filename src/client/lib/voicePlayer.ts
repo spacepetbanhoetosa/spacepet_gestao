@@ -118,8 +118,11 @@ function sanitizeLocalAssistantConfig(raw: Partial<AssistantConfig> | null | und
         : DEFAULT_ASSISTANT_CONFIG.engine,
     cloudVoiceId,
     acousticProfile,
-    cloudLangVariant:
-      cloudVoiceId === 'duarte_portugal_hd' || input.cloudLangVariant === 'pt-PT'
+    cloudLangVariant: input.cloudVoiceId
+      ? cloudVoiceId === 'duarte_portugal_hd'
+        ? 'pt-PT'
+        : 'pt-BR'
+      : input.cloudLangVariant === 'pt-PT'
         ? 'pt-PT'
         : 'pt-BR',
     rate: Number.isFinite(rateNum)
@@ -205,8 +208,8 @@ function engineShortLabel(
 ): string {
   if (engine === 'cloud_neural') {
     const voice = CLOUD_NEURAL_VOICES.find((v) => v.id === cfg.cloudVoiceId);
-    const shortName = voice ? voice.label.split(' ')[0] : 'Neural';
-    return `${shortName} HD · 24 kHz`;
+    const shortName = voice ? voice.shortLabel : 'Neural';
+    return `${shortName} · 24 kHz`;
   }
   if (engine === 'piper_local') {
     const meta = PIPER_PT_VOICES.find((v) => v.id === cfg.piperVoiceId);
@@ -312,7 +315,7 @@ function cancelActivePlaybackOnly() {
 function resolveVoiceShortLabel(voiceIdHeader: string | null, fallbackCfg: AssistantConfig): string {
   if (voiceIdHeader) {
     const found = CLOUD_NEURAL_VOICES.find((v) => v.id === voiceIdHeader);
-    if (found) return `${found.label.split(' ')[0]} HD · 24 kHz`;
+    if (found) return `${found.shortLabel} · 24 kHz`;
   }
   return engineShortLabel('cloud_neural', fallbackCfg);
 }

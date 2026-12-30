@@ -318,15 +318,15 @@ function sanitizeForSsml(raw: string): string {
     .replace(/'/g, '&apos;');
 }
 
-function formatProsodyRate(rate?: number): string {
+export function formatProsodyRate(rate?: number, baseRatePct = 0): string {
   const safe = Number.isFinite(rate) ? Math.min(1.5, Math.max(0.85, Number(rate))) : 1.0;
-  const pct = Math.round((safe - 1) * 100);
+  const pct = Math.max(-15, Math.min(55, Math.round((safe - 1) * 100) + Math.round(baseRatePct)));
   return pct >= 0 ? `+${pct}%` : `${pct}%`;
 }
 
-function formatProsodyPitch(pitch?: number): string {
+export function formatProsodyPitch(pitch?: number, basePitchHz = 0): string {
   const safe = Number.isFinite(pitch) ? Math.min(1.15, Math.max(0.85, Number(pitch))) : 1.0;
-  const hz = Math.round((safe - 1) * 50);
+  const hz = Math.max(-18, Math.min(14, Math.round((safe - 1) * 50) + Math.round(basePitchHz)));
   return hz >= 0 ? `+${hz}Hz` : `${hz}Hz`;
 }
 
@@ -359,13 +359,23 @@ function adjustClockSkewFromResponse(res: Response): boolean {
   return false;
 }
 
+interface EdgeSynthesisHooks {
+  onFirstAudio?: () => void;
+  signal?: AbortSignal;
+}
+
 async function runSingleEdgeSynthesis(
   meta: CloudVoiceMeta,
   text: string,
   rate?: number,
   pitch?: number,
-  allowClockRetry = true
+  allowClockRetry = true,
+  hooks?: EdgeSynthesisHooks
 ): Promise<ArrayBuffer> {
+  if (hooks?.signal?.aborted) {
+    throw new Error(`Edge Neural aborted (${meta.upstreamVoice})`);
+  }
+
   const connId = randomHex32(true);
   const gec = generateSecMsGecV2();
   const muid = randomHex32(false);
@@ -388,9 +398,19 @@ async function runSingleEdgeSynthesis(
     },
   });
 
+  if (hooks?.signal?.aborted) {
+    if ('webSocket' in resp && resp.webSocket) {
+      try {
+        resp.webSocket.accept();
+        resp.webSocket.close(1000, 'hedged_abort');
+      } catch {}
+    }
+    throw new Error(`Edge Neural aborted (${meta.upstreamVoice})`);
+  }
+
   if (resp.status !== 101 || !('webSocket' in resp) || !resp.webSocket) {
     if (allowClockRetry && adjustClockSkewFromResponse(resp)) {
-      return runSingleEdgeSynthesis(meta, text, rate, pitch, false);
+      return runSingleEdgeSynthesis(meta, text, rate, pitch, false, hooks);
     }
     throw new Error(`Edge Neural handshake failed (${resp.status})`);
   }
@@ -407,6 +427,7 @@ async function runSingleEdgeSynthesis(
   const seenPaths: string[] = [];
   let binaryQueue: Promise<void> = Promise.resolve();
   let turnEndReceived = false;
+  let firstAudioFired = false;
 
   const processBinaryBytes = (bytes: Uint8Array) => {
     if (bytes.byteLength < 2) return;
@@ -416,6 +437,10 @@ async function runSingleEdgeSynthesis(
     if (headerStr.includes('Path:audio')) {
       const payload = bytes.subarray(2 + headerLen);
       if (payload.byteLength > 0) {
+        if (!firstAudioFired) {
+          firstAudioFired = true;
+          hooks?.onFirstAudio?.();
+        }
         audioChunks.push(payload.slice());
       }
     } else if (seenPaths.length < 6) {
@@ -425,12 +450,16 @@ async function runSingleEdgeSynthesis(
 
   return new Promise<ArrayBuffer>((resolve, reject) => {
     let settled = false;
+    const onAbort = () => {
+      finish(new Error(`Edge Neural aborted (${meta.upstreamVoice})`));
+    };
     const finish = (err: unknown | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      hooks?.signal?.removeEventListener('abort', onAbort);
       try {
-        ws.close(1000, 'done');
+        ws.close(1000, err ? 'hedged_abort' : 'done');
       } catch {}
       if (err) {
         reject(err);
@@ -444,6 +473,8 @@ async function runSingleEdgeSynthesis(
         resolve(concatBytes(audioChunks));
       }
     };
+
+    hooks?.signal?.addEventListener('abort', onAbort, { once: true });
 
     const timer = setTimeout(() => {
       finish(new Error(`Edge Neural timeout (${meta.upstreamVoice}, chunks=${audioChunks.length})`));
@@ -509,7 +540,8 @@ async function runSingleEdgeSynthesis(
             synthesis: {
               audio: {
                 metadataoptions: {
-                  sentenceBoundaryEnabled: 'false',
+                  // Required for pt-BR-AntonioNeural at 24 kHz / 96 kbps on Edge Read-Aloud.
+                  sentenceBoundaryEnabled: 'true',
                   wordBoundaryEnabled: 'false',
                 },
                 outputFormat: OUTPUT_FORMAT,
@@ -521,10 +553,11 @@ async function runSingleEdgeSynthesis(
       ws.send(configMsg);
 
       const escaped = sanitizeForSsml(text);
+      // Keep xml:lang='en-US' on <speak> so Edge Read-Aloud does not drop pt-BR-AntonioNeural with code 1006.
       const ssml =
         `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>` +
         `<voice name='${meta.upstreamVoice}'>` +
-        `<prosody pitch='${formatProsodyPitch(pitch)}' rate='${formatProsodyRate(rate)}' volume='+0%'>` +
+        `<prosody pitch='${formatProsodyPitch(pitch, meta.basePitchHz ?? 0)}' rate='${formatProsodyRate(rate, meta.baseRatePct ?? 0)}' volume='+0%'>` +
         escaped +
         `</prosody></voice></speak>`;
 
@@ -541,6 +574,73 @@ async function runSingleEdgeSynthesis(
   });
 }
 
+async function runHedgedEdgeSynthesis(
+  meta: CloudVoiceMeta,
+  text: string,
+  rate?: number,
+  pitch?: number
+): Promise<ArrayBuffer> {
+  const MAX_ATTEMPTS = 3;
+  const controller = new AbortController();
+  let settled = false;
+  let firstAudioSeen = false;
+  let launched = 0;
+  let failed = 0;
+  let lastErr: unknown = new Error(`Edge Neural hedged failure (${meta.upstreamVoice})`);
+  const timers: ReturnType<typeof setTimeout>[] = [];
+
+  const clearTimers = () => {
+    for (const t of timers) clearTimeout(t);
+    timers.length = 0;
+  };
+
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    const launch = () => {
+      if (settled || launched >= MAX_ATTEMPTS) return;
+      launched += 1;
+      runSingleEdgeSynthesis(meta, text, rate, pitch, true, {
+        signal: controller.signal,
+        onFirstAudio: () => {
+          firstAudioSeen = true;
+          clearTimers();
+        },
+      }).then(
+        (audio) => {
+          if (settled) return;
+          settled = true;
+          clearTimers();
+          controller.abort();
+          resolve(audio);
+        },
+        (err) => {
+          if (settled) return;
+          failed += 1;
+          lastErr = err;
+          if (launched < MAX_ATTEMPTS) {
+            launch();
+          } else if (failed >= MAX_ATTEMPTS) {
+            settled = true;
+            clearTimers();
+            reject(lastErr);
+          }
+        }
+      );
+    };
+
+    launch();
+    timers.push(
+      setTimeout(() => {
+        if (!settled && !firstAudioSeen && launched < 2) launch();
+      }, 550)
+    );
+    timers.push(
+      setTimeout(() => {
+        if (!settled && !firstAudioSeen && launched < 3) launch();
+      }, 1150)
+    );
+  });
+}
+
 export async function synthesizeEdgeNeuralMp3(opts: {
   text: string;
   voiceId: CloudVoiceId;
@@ -548,15 +648,30 @@ export async function synthesizeEdgeNeuralMp3(opts: {
   pitch?: number;
 }): Promise<{ audio: ArrayBuffer; usedVoice: string }> {
   const primary = findVoiceMeta(opts.voiceId);
-  try {
-    const audio = await runSingleEdgeSynthesis(primary, opts.text, opts.rate, opts.pitch);
-    return { audio, usedVoice: primary.id };
-  } catch (primaryErr) {
-    const fallbackId: CloudVoiceId =
-      primary.gender === 'Feminina' ? 'francisca_studio_hd' : 'giuseppe_executivo_hd';
-    if (fallbackId === primary.id) throw primaryErr;
-    const backup = findVoiceMeta(fallbackId);
-    const audio = await runSingleEdgeSynthesis(backup, opts.text, opts.rate, opts.pitch);
-    return { audio, usedVoice: backup.id };
+  const synthesizeMeta = (meta: CloudVoiceMeta) =>
+    meta.hedged
+      ? runHedgedEdgeSynthesis(meta, opts.text, opts.rate, opts.pitch)
+      : runSingleEdgeSynthesis(meta, opts.text, opts.rate, opts.pitch);
+
+  const fallbackChain: CloudVoiceId[] =
+    primary.id === 'thalita_stella_hd'
+      ? ['thalita_natural_hd', 'francisca_studio_hd']
+      : primary.id === 'duarte_portugal_hd'
+        ? ['antonio_jarvis_hd']
+        : primary.id === 'francisca_studio_hd'
+          ? ['thalita_natural_hd']
+          : ['francisca_studio_hd', 'thalita_natural_hd'];
+
+  const candidates = [primary.id, ...fallbackChain.filter((id) => id !== primary.id)];
+  let lastErr: unknown;
+  for (const id of candidates) {
+    const meta = findVoiceMeta(id);
+    try {
+      const audio = await synthesizeMeta(meta);
+      return { audio, usedVoice: meta.id };
+    } catch (err) {
+      lastErr = err;
+    }
   }
+  throw lastErr instanceof Error ? lastErr : new Error('Edge Neural synthesis failed');
 }

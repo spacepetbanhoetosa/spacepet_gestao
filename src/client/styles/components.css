@@ -3914,6 +3914,28 @@ dialog.space-dialog[open] {
   color: #0369a1;
 }
 
+.voice-locale-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.voice-locale-badge--br {
+  background: rgba(16, 185, 129, 0.16);
+  color: #047857;
+  border: 1px solid rgba(16, 185, 129, 0.32);
+}
+
+.voice-locale-badge--pt {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.34);
+}
+
 .voice-actor-preview-btn {
   flex: 0 0 auto;
   min-height: 36px;
