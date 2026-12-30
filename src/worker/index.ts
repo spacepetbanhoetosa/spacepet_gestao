@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { SignJWT, createRemoteJWKSet, jwtVerify } from 'jose';
 import { ensureSchemaAndSeed, getBrazilTodayIso, shiftIsoDate } from './bootstrap';
 import { computeLiveAlerts, computeSmartSuggestions } from './insights';
 import { buildStopsFromAppointments, planDayRoutesWithStreetData } from './routingService';
@@ -23,6 +23,7 @@ import {
   type CloudVoiceId,
   type FinanceAppointmentRecord,
   type FinancialEntry,
+  type OperatorProfile,
   type PackagePlan,
   type Pet,
   type ServiceCatalogItem,
@@ -35,6 +36,9 @@ import type {
   AssistantQueryResult,
 } from '../shared/voiceBriefing';
 import { synthesizeEdgeNeuralMp3 } from './edgeNeuralTts';
+
+const PRIMARY_GOOGLE_EMAIL = 'spacepetbanhoetosa@gmail.com';
+const GOOGLE_JWKS = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 
 function sanitizePhotoUrl(input: unknown): string | null | undefined {
   if (input === undefined) return undefined;
@@ -61,6 +65,7 @@ type WorkerBindings = Env & {
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
   TEAM_PIN?: string;
+  GOOGLE_CLIENT_ID?: string;
   WHATSAPP_CLOUD_TOKEN?: string;
   WHATSAPP_PHONE_NUMBER_ID?: string;
   TELEGRAM_BOT_TOKEN?: string;
@@ -69,7 +74,7 @@ type WorkerBindings = Env & {
 
 type Variables = {
   operatorEmail: string;
-  authMode: 'cloudflare_access' | 'team_pin' | 'open_workspace';
+  authMode: 'cloudflare_access' | 'google' | 'team_pin' | 'open_workspace';
 };
 
 async function hashPinWithSalt(pin: string, salt: string): Promise<string> {
@@ -133,6 +138,112 @@ async function evaluateTeamPin(
   return { configured: true, valid, secretConfigured, dbConfigured };
 }
 
+async function getStationAuthState(db: D1Database, env: WorkerBindings) {
+  const row = await db
+    .prepare(
+      `SELECT pin_salt, pin_hash, google_client_id, allowed_google_emails_json,
+              google_lock_enabled, session_secret, ceo_name
+       FROM shop_settings WHERE id = ?`
+    )
+    .bind('default')
+    .first<{
+      pin_salt: string | null;
+      pin_hash: string | null;
+      google_client_id: string | null;
+      allowed_google_emails_json: string | null;
+      google_lock_enabled: number | null;
+      session_secret: string | null;
+      ceo_name: string | null;
+    }>();
+
+  const secretConfigured = Boolean(env.TEAM_PIN && env.TEAM_PIN.trim().length > 0);
+  const dbConfigured = Boolean(row?.pin_salt && row?.pin_hash);
+  const pinConfigured = secretConfigured || dbConfigured;
+
+  const googleClientId = (env.GOOGLE_CLIENT_ID || row?.google_client_id || '').trim();
+  const parsedAllowed = safeJsonParse<string[]>(row?.allowed_google_emails_json, [
+    PRIMARY_GOOGLE_EMAIL,
+  ])
+    .map((e) => String(e || '').trim().toLowerCase())
+    .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+  const allowedGoogleEmails =
+    parsedAllowed.length > 0 ? Array.from(new Set(parsedAllowed)) : [PRIMARY_GOOGLE_EMAIL];
+
+  const googleLockEnabled = Boolean(row?.google_lock_enabled && googleClientId);
+  const authRequired = pinConfigured || googleLockEnabled;
+
+  let sessionSecret = (row?.session_secret || '').trim();
+  if (!sessionSecret) {
+    sessionSecret = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
+    await db
+      .prepare("UPDATE shop_settings SET session_secret = ? WHERE id = 'default'")
+      .bind(sessionSecret)
+      .run()
+      .catch(() => undefined);
+  }
+
+  return {
+    pinStatus: {
+      configured: pinConfigured,
+      secretConfigured,
+      dbConfigured,
+    },
+    googleClientId,
+    allowedGoogleEmails,
+    googleLockEnabled,
+    authRequired,
+    sessionSecret,
+    ceoName: row?.ceo_name || 'Valéria Ladeira da Costa',
+  };
+}
+
+async function issueStationSessionJwt(
+  secret: string,
+  profile: OperatorProfile
+): Promise<string> {
+  const key = new TextEncoder().encode(secret);
+  return new SignJWT({
+    name: profile.name,
+    picture: profile.picture || null,
+    method: profile.authMethod,
+  })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setSubject(profile.email)
+    .setIssuedAt()
+    .setIssuer('spacepet-gestao')
+    .setExpirationTime('30d')
+    .sign(key);
+}
+
+async function verifyStationSessionJwt(
+  token: string | undefined,
+  secret: string,
+  allowedEmails: string[]
+): Promise<OperatorProfile | null> {
+  const clean = (token || '').trim();
+  if (!clean || !secret) return null;
+  try {
+    const key = new TextEncoder().encode(secret);
+    const { payload } = await jwtVerify(clean, key, {
+      issuer: 'spacepet-gestao',
+    });
+    const email = typeof payload.sub === 'string' ? payload.sub.trim().toLowerCase() : '';
+    const method = (payload.method as OperatorProfile['authMethod']) || 'team_pin';
+    if (!email) return null;
+    if (method === 'google' && !allowedEmails.includes(email)) {
+      return null;
+    }
+    return {
+      email,
+      name: typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : email,
+      picture: typeof payload.picture === 'string' ? payload.picture : null,
+      authMethod: method,
+    };
+  } catch {
+    return null;
+  }
+}
+
 const app = new Hono<{ Bindings: WorkerBindings; Variables: Variables }>();
 
 // 1. Structured JSON Observability & DB Bootstrap Middleware
@@ -152,12 +263,13 @@ app.use('/api/*', async (c, next) => {
   );
 });
 
-// 2. Zero-Cost Security Middleware: Cloudflare Access JWT or Dual Team PIN (Secret / D1 hash)
+// 2. Zero-Cost Security Middleware: Cloudflare Access JWT, 30-Day Signed Session (Google/PIN), or Team PIN
 app.use('/api/*', async (c, next) => {
   const path = c.req.path;
   if (
     path === '/api/auth/session' ||
     path === '/api/auth/verify' ||
+    path === '/api/auth/google' ||
     path.startsWith('/api/public/')
   ) {
     c.set('operatorEmail', 'public@spacepet');
@@ -185,19 +297,45 @@ app.use('/api/*', async (c, next) => {
     }
   }
 
+  const authState = await getStationAuthState(c.env.DB, c.env);
+
+  // Check 30-day HMAC-SHA256 signed JWT session first
+  const bearerHeader = c.req.header('Authorization');
+  const sessionToken =
+    c.req.header('X-SpacePet-Session') ||
+    (bearerHeader?.startsWith('Bearer ') ? bearerHeader.slice(7).trim() : undefined);
+  const sessionProfile = await verifyStationSessionJwt(
+    sessionToken,
+    authState.sessionSecret,
+    authState.allowedGoogleEmails
+  );
+  if (sessionProfile) {
+    c.set('operatorEmail', sessionProfile.email);
+    c.set('authMode', sessionProfile.authMethod === 'google' ? 'google' : 'team_pin');
+    return next();
+  }
+
+  // Fallback to direct X-SpacePet-Pin header (for older cached tabs or API scripts)
   const pinStatus = await evaluateTeamPin(c.env.DB, c.env.TEAM_PIN, c.req.header('X-SpacePet-Pin'));
-  if (pinStatus.configured) {
-    if (!pinStatus.valid) {
-      return c.json({ error: 'PIN inválido ou necessário.', requiresPin: true }, 401);
-    }
-    c.set('operatorEmail', 'equipe@spacepet');
+  if (pinStatus.configured && pinStatus.valid) {
+    c.set('operatorEmail', authState.allowedGoogleEmails[0] || PRIMARY_GOOGLE_EMAIL);
     c.set('authMode', 'team_pin');
     return next();
   }
 
-  c.set('operatorEmail', 'equipe@spacepetbanhoetosa');
-  c.set('authMode', 'open_workspace');
-  return next();
+  if (!authState.authRequired) {
+    c.set('operatorEmail', PRIMARY_GOOGLE_EMAIL);
+    c.set('authMode', 'open_workspace');
+    return next();
+  }
+
+  return c.json(
+    {
+      error: `Acesso restrito. Entre com a conta Google ${PRIMARY_GOOGLE_EMAIL} ou informe o PIN da equipe.`,
+      requiresPin: true,
+    },
+    401
+  );
 });
 
 // Helpers to map D1 rows -> Typed Domain Objects
@@ -272,7 +410,13 @@ function sanitizeAssistantConfig(raw: unknown): AssistantConfig {
   };
 }
 
-function mapSettings(row: Record<string, unknown> | null, envTeamPin?: string): ShopSettings {
+function mapSettings(
+  row: Record<string, unknown> | null,
+  envTeamPin?: string,
+  envGoogleClientId?: string
+): ShopSettings {
+  const envClient = (envGoogleClientId || '').trim();
+  const envPinSet = Boolean(envTeamPin && envTeamPin.trim().length > 0);
   if (!row) {
     return {
       shopName: 'SpacePet Banho & Tosa',
@@ -290,10 +434,21 @@ function mapSettings(row: Record<string, unknown> | null, envTeamPin?: string): 
       groomers: ['Valéria', 'Bia', 'Lucas', 'Dani'],
       cloudWhatsappEnabled: false,
       demoMode: true,
-      pinConfigured: Boolean(envTeamPin && envTeamPin.trim().length > 0),
+      pinConfigured: envPinSet,
+      googleClientId: envClient,
+      allowedGoogleEmails: [PRIMARY_GOOGLE_EMAIL],
+      googleLockEnabled: false,
+      authRequired: envPinSet,
       assistantConfig: { ...DEFAULT_ASSISTANT_CONFIG },
     };
   }
+  const googleClientId = (envClient || String(row.google_client_id || '')).trim();
+  const parsedAllowed = safeJsonParse<string[]>(row.allowed_google_emails_json, [PRIMARY_GOOGLE_EMAIL])
+    .map((e) => String(e || '').trim().toLowerCase())
+    .filter(Boolean);
+  const allowedGoogleEmails = parsedAllowed.length > 0 ? parsedAllowed : [PRIMARY_GOOGLE_EMAIL];
+  const pinConfigured = Boolean(row.pin_hash || envPinSet);
+  const googleLockEnabled = Boolean(row.google_lock_enabled && googleClientId);
   return {
     shopName: String(row.shop_name),
     ceoName: String(row.ceo_name || 'Valéria Ladeira da Costa'),
@@ -310,7 +465,11 @@ function mapSettings(row: Record<string, unknown> | null, envTeamPin?: string): 
     groomers: safeJsonParse<string[]>(row.groomers_json, ['Valéria', 'Bia', 'Lucas', 'Dani']),
     cloudWhatsappEnabled: Boolean(row.cloud_whatsapp_enabled),
     demoMode: !Boolean(row.demo_cleared),
-    pinConfigured: Boolean(row.pin_hash || (envTeamPin && envTeamPin.trim().length > 0)),
+    pinConfigured,
+    googleClientId,
+    allowedGoogleEmails,
+    googleLockEnabled,
+    authRequired: pinConfigured || googleLockEnabled,
     assistantConfig: sanitizeAssistantConfig(row.assistant_config_json),
   };
 }
@@ -519,33 +678,82 @@ const APPOINTMENTS_JOIN_SQL = `
 
 // Auth status endpoint
 app.get('/api/auth/session', async (c) => {
-  const pinStatus = await evaluateTeamPin(c.env.DB, c.env.TEAM_PIN, c.req.header('X-SpacePet-Pin'));
+  const authState = await getStationAuthState(c.env.DB, c.env);
+  const bearerHeader = c.req.header('Authorization');
+  const sessionToken =
+    c.req.header('X-SpacePet-Session') ||
+    (bearerHeader?.startsWith('Bearer ') ? bearerHeader.slice(7).trim() : undefined);
+  const sessionProfile = await verifyStationSessionJwt(
+    sessionToken,
+    authState.sessionSecret,
+    authState.allowedGoogleEmails
+  );
+  const pinValid = authState.pinStatus.configured
+    ? (await evaluateTeamPin(c.env.DB, c.env.TEAM_PIN, c.req.header('X-SpacePet-Pin'))).valid
+    : false;
+  const cfAccess = Boolean(c.env.CF_ACCESS_TEAM_DOMAIN && c.env.CF_ACCESS_AUD);
+
+  let operatorProfile: OperatorProfile | null = sessionProfile;
+  if (!operatorProfile && pinValid) {
+    operatorProfile = {
+      email: authState.allowedGoogleEmails[0] || PRIMARY_GOOGLE_EMAIL,
+      name: authState.ceoName || 'Equipe SpacePet',
+      authMethod: 'team_pin',
+    };
+  } else if (!operatorProfile && !authState.authRequired) {
+    operatorProfile = {
+      email: authState.allowedGoogleEmails[0] || PRIMARY_GOOGLE_EMAIL,
+      name: authState.ceoName || 'Valéria Ladeira da Costa',
+      authMethod: 'open_workspace',
+    };
+  }
+
   return c.json({
-    authenticated:
-      Boolean(c.env.CF_ACCESS_TEAM_DOMAIN && c.env.CF_ACCESS_AUD) ||
-      !pinStatus.configured ||
-      pinStatus.valid,
-    requiresPin: pinStatus.configured,
-    pinConfigured: pinStatus.configured,
-    pinManagedBySecret: pinStatus.secretConfigured,
-    authMode: c.env.CF_ACCESS_TEAM_DOMAIN
+    authenticated: cfAccess || !authState.authRequired || Boolean(sessionProfile) || pinValid,
+    requiresPin: authState.authRequired,
+    pinConfigured: authState.pinStatus.configured,
+    pinManagedBySecret: authState.pinStatus.secretConfigured,
+    googleClientId: authState.googleClientId,
+    googleLockEnabled: authState.googleLockEnabled,
+    allowedGoogleEmails: authState.allowedGoogleEmails,
+    primaryGoogleEmail: authState.allowedGoogleEmails[0] || PRIMARY_GOOGLE_EMAIL,
+    operatorProfile,
+    authMode: cfAccess
       ? 'cloudflare_access'
-      : pinStatus.configured
-        ? 'team_pin'
-        : 'open_workspace',
-    operator: c.get('operatorEmail') || 'equipe@spacepetbanhoetosa',
+      : sessionProfile?.authMethod === 'google'
+        ? 'google'
+        : authState.pinStatus.configured
+          ? 'team_pin'
+          : authState.googleLockEnabled
+            ? 'google'
+            : 'open_workspace',
+    operator: operatorProfile?.email || c.get('operatorEmail') || PRIMARY_GOOGLE_EMAIL,
     cloudWhatsappConfigured: Boolean(
       c.env.WHATSAPP_CLOUD_TOKEN && c.env.WHATSAPP_PHONE_NUMBER_ID
     ),
   });
 });
 
-// Verify PIN without exposing workspace data
+// Verify PIN and issue a 30-day signed JWT session
 app.post('/api/auth/verify', async (c) => {
-  const body = await c.req.json<{ pin?: string }>().catch(() => ({ pin: '' }));
+  const body = await c.req.json<{ pin?: string; email?: string }>().catch(() => ({
+    pin: '',
+    email: '',
+  }));
+  const authState = await getStationAuthState(c.env.DB, c.env);
   const pinStatus = await evaluateTeamPin(c.env.DB, c.env.TEAM_PIN, body.pin);
   if (!pinStatus.configured || pinStatus.valid) {
-    return c.json({ ok: true });
+    const emailRaw = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const profile: OperatorProfile = {
+      email:
+        emailRaw && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailRaw)
+          ? emailRaw
+          : authState.allowedGoogleEmails[0] || PRIMARY_GOOGLE_EMAIL,
+      name: authState.ceoName || 'Equipe SpacePet',
+      authMethod: pinStatus.configured ? 'team_pin' : 'open_workspace',
+    };
+    const sessionToken = await issueStationSessionJwt(authState.sessionSecret, profile);
+    return c.json({ ok: true, sessionToken, operatorProfile: profile });
   }
   return c.json(
     { ok: false, error: 'PIN incorreto. Confira com a Valéria ou equipe SpacePet.', requiresPin: true },
@@ -553,7 +761,170 @@ app.post('/api/auth/verify', async (c) => {
   );
 });
 
-// Set, rotate, or clear D1-backed Team PIN (protected by middleware when PIN already exists)
+// Google Sign-In verification (ID Token via Google JWKS or OAuth2 access token via tokeninfo)
+app.post('/api/auth/google', async (c) => {
+  const body = await c.req
+    .json<{ credential?: string; accessToken?: string }>()
+    .catch(() => ({ credential: '', accessToken: '' }));
+  const authState = await getStationAuthState(c.env.DB, c.env);
+  if (!authState.googleClientId) {
+    return c.json(
+      {
+        ok: false,
+        error:
+          'Google Client ID ainda não foi configurado. Cole seu Client ID em Ajustes > Login Facilitado Google.',
+      },
+      400
+    );
+  }
+
+  let verifiedEmail = '';
+  let verifiedName = '';
+  let verifiedPicture: string | null = null;
+
+  try {
+    if (body.credential && body.credential.trim()) {
+      const { payload } = await jwtVerify(body.credential.trim(), GOOGLE_JWKS, {
+        issuer: ['https://accounts.google.com', 'accounts.google.com'],
+        audience: authState.googleClientId,
+      });
+      if (payload.email_verified !== true || typeof payload.email !== 'string') {
+        return c.json({ ok: false, error: 'E-mail Google não verificado.' }, 401);
+      }
+      verifiedEmail = payload.email.trim().toLowerCase();
+      verifiedName = typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : verifiedEmail;
+      verifiedPicture = typeof payload.picture === 'string' ? payload.picture : null;
+    } else if (body.accessToken && body.accessToken.trim()) {
+      const token = body.accessToken.trim();
+      const infoRes = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(token)}`
+      );
+      if (!infoRes.ok) {
+        return c.json({ ok: false, error: 'Token Google inválido ou expirado.' }, 401);
+      }
+      const info = (await infoRes.json()) as {
+        aud?: string;
+        azp?: string;
+        email?: string;
+        email_verified?: string | boolean;
+      };
+      const audMatches =
+        info.aud === authState.googleClientId || info.azp === authState.googleClientId;
+      const emailVerified = info.email_verified === true || info.email_verified === 'true';
+      if (!audMatches || !emailVerified || !info.email) {
+        return c.json(
+          { ok: false, error: 'Token Google não pertence a esta aplicação ou e-mail não verificado.' },
+          401
+        );
+      }
+      verifiedEmail = info.email.trim().toLowerCase();
+      verifiedName = verifiedEmail;
+      const profileRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => null);
+      if (profileRes?.ok) {
+        const prof = (await profileRes.json()) as { name?: string; picture?: string };
+        if (prof.name?.trim()) verifiedName = prof.name.trim();
+        if (prof.picture) verifiedPicture = prof.picture;
+      }
+    } else {
+      return c.json({ ok: false, error: 'Credencial Google ausente.' }, 400);
+    }
+  } catch (err) {
+    console.warn(
+      JSON.stringify({
+        level: 'warn',
+        service: 'spacepet-gestao',
+        event: 'google_auth_verify_failed',
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return c.json({ ok: false, error: 'Falha ao validar login Google. Tente novamente.' }, 401);
+  }
+
+  if (!authState.allowedGoogleEmails.includes(verifiedEmail)) {
+    return c.json(
+      {
+        ok: false,
+        error: `A conta ${verifiedEmail} não está autorizada. Use ${PRIMARY_GOOGLE_EMAIL} ou autorize este e-mail em Ajustes.`,
+      },
+      403
+    );
+  }
+
+  const profile: OperatorProfile = {
+    email: verifiedEmail,
+    name: verifiedName,
+    picture: verifiedPicture,
+    authMethod: 'google',
+  };
+  const sessionToken = await issueStationSessionJwt(authState.sessionSecret, profile);
+  return c.json({ ok: true, sessionToken, operatorProfile: profile });
+});
+
+// Configure Google Sign-In Client ID, allowed emails, and Google Lock (protected)
+app.post('/api/auth/google/config', async (c) => {
+  const body: {
+    googleClientId?: string;
+    allowedGoogleEmails?: string[] | string;
+    googleLockEnabled?: boolean;
+  } = await c.req
+    .json<{
+      googleClientId?: string;
+      allowedGoogleEmails?: string[] | string;
+      googleLockEnabled?: boolean;
+    }>()
+    .catch(() => ({}));
+
+  const rawClientId = typeof body.googleClientId === 'string' ? body.googleClientId.trim() : '';
+  if (rawClientId && !rawClientId.endsWith('.apps.googleusercontent.com')) {
+    return c.json(
+      { error: 'Client ID inválido. Ele deve terminar com ".apps.googleusercontent.com".' },
+      400
+    );
+  }
+
+  const rawEmails = Array.isArray(body.allowedGoogleEmails)
+    ? body.allowedGoogleEmails
+    : typeof body.allowedGoogleEmails === 'string'
+      ? body.allowedGoogleEmails.split(/[\s,;]+/)
+      : [PRIMARY_GOOGLE_EMAIL];
+
+  const normalizedEmails = Array.from(
+    new Set(
+      rawEmails
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+    )
+  );
+  if (normalizedEmails.length === 0) {
+    normalizedEmails.push(PRIMARY_GOOGLE_EMAIL);
+  }
+
+  const lockEnabled = Boolean(body.googleLockEnabled && rawClientId);
+  const now = new Date().toISOString();
+
+  await c.env.DB.prepare(
+    `UPDATE shop_settings
+     SET google_client_id = ?,
+         allowed_google_emails_json = ?,
+         google_lock_enabled = ?,
+         updated_at = ?
+     WHERE id = 'default'`
+  )
+    .bind(rawClientId || null, JSON.stringify(normalizedEmails), lockEnabled ? 1 : 0, now)
+    .run();
+
+  const row = await c.env.DB.prepare('SELECT * FROM shop_settings WHERE id = ?')
+    .bind('default')
+    .first();
+  return c.json({
+    ok: true,
+    settings: mapSettings(row as Record<string, unknown> | null, c.env.TEAM_PIN, c.env.GOOGLE_CLIENT_ID),
+  });
+});
+
+// Set, rotate, or clear D1-backed Team PIN (protected by middleware when auth already exists)
 app.post('/api/auth/pin', async (c) => {
   const body = await c.req.json<{ newPin?: string | null }>().catch(() => ({ newPin: null }));
   const raw = typeof body.newPin === 'string' ? body.newPin.trim() : '';
@@ -598,7 +969,7 @@ app.get('/api/public/shop-info', async (c) => {
     c.env.DB.prepare('SELECT * FROM shop_settings WHERE id = ?').bind('default').first(),
     c.env.DB.prepare('SELECT * FROM package_plans ORDER BY price_cents ASC').all(),
   ]);
-  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN);
+  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN, c.env.GOOGLE_CLIENT_ID);
   const plans: PackagePlan[] = (plansRes.results || []).map((r) => ({
     id: String(r.id),
     name: String(r.name),
@@ -742,7 +1113,7 @@ app.post('/api/public/intake', async (c) => {
   const settingsRow = await c.env.DB.prepare('SELECT * FROM shop_settings WHERE id = ?')
     .bind('default')
     .first();
-  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN);
+  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN, c.env.GOOGLE_CLIENT_ID);
   const defaultGroomer = settings.groomers[0] || 'Valéria';
 
   const resolved = resolveSorocabaCoords(body.neighborhood, body.addressLine);
@@ -981,7 +1352,7 @@ app.get('/api/public/waiting/:token', async (c) => {
     return c.json({ error: 'Atendimento não encontrado para este link.' }, 404);
   }
 
-  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN);
+  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN, c.env.GOOGLE_CLIENT_ID);
   const msgsRes = await c.env.DB.prepare(
     `SELECT id, appointment_id, sender_role, sender_name, message_text, created_at
      FROM appointment_messages
@@ -1342,7 +1713,7 @@ app.get('/api/bootstrap', async (c) => {
       .all(),
   ]);
 
-  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN);
+  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN, c.env.GOOGLE_CLIENT_ID);
   const catalog: ServiceCatalogItem[] = (catalogRes.results || []).map((r) => ({
     id: String(r.id),
     code: String(r.code),
@@ -2401,7 +2772,7 @@ app.post('/api/routes/optimize', async (c) => {
       .all(),
   ]);
 
-  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN);
+  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN, c.env.GOOGLE_CLIENT_ID);
   const appointments = (apptsRes.results || []).map((r) =>
     mapAppointment(r as Record<string, unknown>)
   );
@@ -2596,7 +2967,7 @@ app.put('/api/settings', async (c) => {
   const row = await c.env.DB.prepare('SELECT * FROM shop_settings WHERE id = ?')
     .bind('default')
     .first();
-  return c.json({ settings: mapSettings(row as Record<string, unknown> | null, c.env.TEAM_PIN) });
+  return c.json({ settings: mapSettings(row as Record<string, unknown> | null, c.env.TEAM_PIN, c.env.GOOGLE_CLIENT_ID) });
 });
 
 // High-Fidelity Neural 24 kHz / 96 kbps TTS Proxy with Cloudflare Edge Caching (protected by TEAM_PIN middleware)
@@ -2901,7 +3272,7 @@ app.post('/api/assistant/ask', async (c) => {
 // Batch Onboarding Import (deduplicates tutors by normalized phone digits)
 app.post('/api/onboarding/import-batch', async (c) => {
   const body = await c.req.json<{ rows: ParsedImportRow[] }>();
-  const rows = (body.rows || []).filter((r) => r && (r.tutorName || r.petName)).slice(0, 300);
+  const rows = (body.rows || []).filter((r) => r && (r.tutorName || r.petName)).slice(0, 800);
   if (rows.length === 0) {
     return c.json({ error: 'Nenhuma linha válida para importar.' }, 400);
   }
@@ -2914,7 +3285,7 @@ app.post('/api/onboarding/import-batch', async (c) => {
       phone: string;
     }>(),
   ]);
-  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN);
+  const settings = mapSettings(settingsRow as Record<string, unknown> | null, c.env.TEAM_PIN, c.env.GOOGLE_CLIENT_ID);
   const defaultGroomer = settings.groomers[0] || 'Valéria';
 
   const tutorByPhone = new Map<string, string>();
@@ -2958,11 +3329,12 @@ app.post('/api/onboarding/import-batch', async (c) => {
         c.env.DB.prepare(
           `INSERT INTO tutors (
             id, name, phone, email, neighborhood, address_line, city, lat, lng, notes, preferred_channel, vip_tag, created_at
-          ) VALUES (?, ?, ?, NULL, ?, ?, 'Sorocaba - SP', ?, ?, ?, 'whatsapp', 'Importado', ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, 'Sorocaba - SP', ?, ?, ?, 'whatsapp', 'Importado', ?)`
         ).bind(
           tutorId,
           cleanTutorName,
           cleanPhone || '',
+          r.tutorEmail?.trim() || null,
           r.neighborhood?.trim() || resolved.neighborhoodLabel,
           r.addressLine?.trim() || `${resolved.neighborhoodLabel}, Sorocaba - SP`,
           resolved.lat,
@@ -2974,14 +3346,19 @@ app.post('/api/onboarding/import-batch', async (c) => {
     }
 
     const alerts = Array.isArray(r.healthAlerts) ? r.healthAlerts.filter(Boolean) : [];
+    const defaultAvatar = defaultAvatarFromPet({
+      species: r.species || 'cao',
+      breed: (r.breed || 'SRD').trim(),
+      accessoryPref: r.accessoryPref || 'laco',
+    });
     stmts.push(
       c.env.DB.prepare(
         `INSERT INTO pets (
           id, tutor_id, name, species, breed, size, coat_type, weight_kg, birth_date,
           temperament, perfume_level, accessory_pref, special_care, health_alerts_json,
           blade_notes, favorite_groomer, ideal_frequency_days, solo_ride_required,
-          avatar_color, photo_url, last_bath_date, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`
+          avatar_color, photo_url, avatar_config_json, last_bath_date, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)`
       ).bind(
         `pet-${crypto.randomUUID().slice(0, 8)}`,
         tutorId,
@@ -3001,6 +3378,7 @@ app.post('/api/onboarding/import-batch', async (c) => {
         Number(r.idealFrequencyDays || 14),
         r.soloRideRequired ? 1 : 0,
         palette[i % palette.length],
+        JSON.stringify(defaultAvatar),
         now
       )
     );

@@ -461,6 +461,13 @@ export const DEFAULT_ASSISTANT_CONFIG: AssistantConfig = {
   chimesEnabled: true,
 };
 
+export interface OperatorProfile {
+  email: string;
+  name: string;
+  picture?: string | null;
+  authMethod: 'google' | 'team_pin' | 'cloudflare_access' | 'open_workspace';
+}
+
 export interface ShopSettings {
   shopName: string;
   ceoName: string;
@@ -478,6 +485,10 @@ export interface ShopSettings {
   cloudWhatsappEnabled: boolean;
   demoMode: boolean;
   pinConfigured: boolean;
+  googleClientId?: string;
+  allowedGoogleEmails?: string[];
+  googleLockEnabled?: boolean;
+  authRequired?: boolean;
   assistantConfig?: AssistantConfig;
 }
 

@@ -233,6 +233,24 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
   if (!colNames.has('assistant_config_json')) {
     alterStmts.push(db.prepare('ALTER TABLE shop_settings ADD COLUMN assistant_config_json TEXT'));
   }
+  if (!colNames.has('google_client_id')) {
+    alterStmts.push(db.prepare('ALTER TABLE shop_settings ADD COLUMN google_client_id TEXT'));
+  }
+  if (!colNames.has('allowed_google_emails_json')) {
+    alterStmts.push(
+      db.prepare(
+        `ALTER TABLE shop_settings ADD COLUMN allowed_google_emails_json TEXT NOT NULL DEFAULT '["spacepetbanhoetosa@gmail.com"]'`
+      )
+    );
+  }
+  if (!colNames.has('google_lock_enabled')) {
+    alterStmts.push(
+      db.prepare('ALTER TABLE shop_settings ADD COLUMN google_lock_enabled INTEGER NOT NULL DEFAULT 0')
+    );
+  }
+  if (!colNames.has('session_secret')) {
+    alterStmts.push(db.prepare('ALTER TABLE shop_settings ADD COLUMN session_secret TEXT'));
+  }
   if (!petColNames.has('avatar_config_json')) {
     alterStmts.push(db.prepare('ALTER TABLE pets ADD COLUMN avatar_config_json TEXT'));
   }
@@ -243,8 +261,11 @@ export async function ensureSchemaAndSeed(db: D1Database): Promise<void> {
     await db.batch(alterStmts);
   }
 
-  // Ensure indexes & backfill tracking tokens for any existing appointments
+  // Ensure indexes, session secret, & backfill tracking tokens for any existing appointments
   await db.batch([
+    db.prepare(
+      "UPDATE shop_settings SET session_secret = lower(hex(randomblob(32))) WHERE id = 'default' AND (session_secret IS NULL OR session_secret = '')"
+    ),
     db.prepare(
       "UPDATE appointments SET tracking_token = 'sp-' || lower(hex(randomblob(6))) WHERE tracking_token IS NULL"
     ),

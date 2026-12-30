@@ -4431,6 +4431,47 @@ dialog.space-dialog[open] {
   }
 }
 
+@media print {
+  .nav-rail,
+  .topbar,
+  .bottom-nav,
+  .manual-no-print {
+    display: none !important;
+  }
+
+  .app-shell,
+  .workspace-column,
+  main {
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .manual-section,
+  .manual-hero {
+    break-inside: avoid;
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin-bottom: 12px !important;
+  }
+
+  .manual-page,
+  .manual-page p,
+  .manual-page li,
+  .manual-page h1,
+  .manual-page h2,
+  .manual-page span,
+  .manual-page strong {
+    color: #0f172a !important;
+  }
+}
+
 
 
 

@@ -324,3 +324,13 @@
     background: var(--brand-primary);
   }
 }
+
+@media (max-width: 460px) {
+  .topbar__mobile-brand {
+    flex-shrink: 0;
+  }
+
+  .topbar__mobile-brand > div {
+    display: none;
+  }
+}

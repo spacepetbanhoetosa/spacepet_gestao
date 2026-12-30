@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import {
   Bell,
+  BookOpen,
   CalendarHeart,
   Download,
   Gamepad2,
@@ -51,9 +52,12 @@ export function AppShell() {
     cycleTheme,
     notifyToast,
     lockStation,
+    operatorProfile,
+    googleLockEnabled,
   } = useWorkspace();
 
   const pinConfigured = Boolean(data?.settings.pinConfigured);
+  const authActive = pinConfigured || googleLockEnabled || Boolean(data?.settings.authRequired);
   const voicePlayer = useVoiceBriefingPlayer();
 
   const location = useLocation();
@@ -193,6 +197,18 @@ export function AppShell() {
           </a>
 
           <a
+            href="/manual"
+            onClick={(e) => {
+              e.preventDefault();
+              transitionNavigate('/manual');
+            }}
+            className={`rail-link ${location.pathname.startsWith('/manual') ? 'rail-link--active' : ''}`}
+          >
+            <BookOpen size={19} />
+            <span>Manual da Valéria</span>
+          </a>
+
+          <a
             href="/ajustes"
             onClick={(e) => {
               e.preventDefault();
@@ -206,6 +222,52 @@ export function AppShell() {
         </nav>
 
         <div className="rail-footer">
+          {operatorProfile ? (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '6px 8px',
+                borderRadius: 10,
+                background: 'rgba(255,255,255,0.06)',
+                fontSize: '0.72rem',
+                color: '#dce9fb',
+                overflow: 'hidden',
+              }}
+              title={`Conectado como ${operatorProfile.email}`}
+            >
+              {operatorProfile.picture ? (
+                <img
+                  src={operatorProfile.picture}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  style={{ width: 22, height: 22, borderRadius: '50%', flexShrink: 0 }}
+                />
+              ) : (
+                <span
+                  style={{
+                    width: 22,
+                    height: 22,
+                    borderRadius: '50%',
+                    background: '#0ea5e9',
+                    color: '#08172b',
+                    fontWeight: 900,
+                    fontSize: '0.68rem',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  {(operatorProfile.name || operatorProfile.email || 'V')[0].toUpperCase()}
+                </span>
+              )}
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {operatorProfile.email}
+              </span>
+            </div>
+          ) : null}
           {canInstallPwa ? (
             <button
               type="button"
@@ -217,7 +279,7 @@ export function AppShell() {
               Instalar App Android
             </button>
           ) : null}
-          {pinConfigured ? (
+          {authActive ? (
             <button
               type="button"
               className="btn btn--ghost btn--sm"

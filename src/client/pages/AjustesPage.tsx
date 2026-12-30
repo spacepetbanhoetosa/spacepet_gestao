@@ -1,24 +1,32 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router';
 import {
   Bell,
+  BookOpen,
+  Copy,
   Database,
   Download,
   Lock,
+  Mail,
   Save,
   ShieldCheck,
   Smartphone,
   Trash2,
+  Users,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { AssistantVoiceStudioCard } from '../components/AssistantVoiceStudioCard';
+import { ClientOnboardingModal } from '../components/ClientOnboardingModal';
 import { ModalDialog } from '../components/ModalDialog';
 import {
   apiRequest,
+  saveGoogleAuthConfig,
   setStoredTeamPin,
   triggerBrowserNotification,
 } from '../lib/api';
 
 export function AjustesPage() {
+  const navigate = useNavigate();
   const {
     data,
     refresh,
@@ -26,6 +34,7 @@ export function AjustesPage() {
     canInstallPwa,
     promptInstallPwa,
     lockStation,
+    operatorProfile,
   } = useWorkspace();
 
   const [shopName, setShopName] = useState('');
@@ -44,6 +53,15 @@ export function AjustesPage() {
   // Team PIN state
   const [newPin, setNewPin] = useState('');
   const [savingPin, setSavingPin] = useState(false);
+
+  // Google Sign-In state
+  const [googleClientIdInput, setGoogleClientIdInput] = useState('');
+  const [allowedEmailsInput, setAllowedEmailsInput] = useState('spacepetbanhoetosa@gmail.com');
+  const [googleLockToggle, setGoogleLockToggle] = useState(false);
+  const [savingGoogle, setSavingGoogle] = useState(false);
+
+  // Onboarding modal state
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
 
   // Demo cleanup modal state
   const [clearDemoOpen, setClearDemoOpen] = useState(false);
@@ -65,6 +83,14 @@ export function AjustesPage() {
     setKmPerLiter(String(s.vehicleKmPerLiter));
     setMaxCapacity(String(s.vehicleMaxCapacity));
     setGroomersText(s.groomers.join(', '));
+    setGoogleClientIdInput(s.googleClientId || '');
+    setAllowedEmailsInput(
+      (s.allowedGoogleEmails && s.allowedGoogleEmails.length > 0
+        ? s.allowedGoogleEmails
+        : ['spacepetbanhoetosa@gmail.com']
+      ).join(', ')
+    );
+    setGoogleLockToggle(Boolean(s.googleLockEnabled));
   }, [data?.settings]);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -93,6 +119,51 @@ export function AjustesPage() {
       notifyToast((err as Error).message);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveGoogleConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanId = googleClientIdInput.trim();
+    if (cleanId && !cleanId.endsWith('.apps.googleusercontent.com')) {
+      notifyToast('O Client ID do Google deve terminar com ".apps.googleusercontent.com".');
+      return;
+    }
+    const allowedGoogleEmails = allowedEmailsInput
+      .split(/[\s,;]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s));
+    setSavingGoogle(true);
+    try {
+      await saveGoogleAuthConfig({
+        googleClientId: cleanId,
+        allowedGoogleEmails:
+          allowedGoogleEmails.length > 0 ? allowedGoogleEmails : ['spacepetbanhoetosa@gmail.com'],
+        googleLockEnabled: Boolean(googleLockToggle && cleanId),
+      });
+      await refresh(true);
+      notifyToast(
+        cleanId
+          ? 'Login Facilitado Google salvo! O botão "Continuar com Google" já está ativo.'
+          : 'Configuração Google atualizada.'
+      );
+    } catch (err) {
+      notifyToast((err as Error).message);
+    } finally {
+      setSavingGoogle(false);
+    }
+  };
+
+  const copyOrigin = async () => {
+    const origin =
+      typeof window !== 'undefined'
+        ? window.location.origin
+        : 'https://spacepet-gestao.spacepetbanhoetosa.workers.dev';
+    try {
+      await navigator.clipboard.writeText(origin);
+      notifyToast('Endereço autorizado copiado! Cole no Google Cloud Console.');
+    } catch {
+      notifyToast(`Copie manualmente: ${origin}`);
     }
   };
 
@@ -180,6 +251,11 @@ export function AjustesPage() {
 
   const pinConfigured = Boolean(data?.settings.pinConfigured);
   const demoMode = Boolean(data?.settings.demoMode);
+  const googleClientConfigured = Boolean(data?.settings.googleClientId);
+  const appOrigin =
+    typeof window !== 'undefined'
+      ? window.location.origin
+      : 'https://spacepet-gestao.spacepetbanhoetosa.workers.dev';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -188,10 +264,189 @@ export function AjustesPage() {
           Estação SpacePet · Ajustes &amp; Segurança
         </h1>
         <p style={{ color: 'var(--ink-secondary)', fontSize: '0.93rem' }}>
-          Identidade oficial da Valéria, proteção por PIN da equipe (`TEAM_PIN`), transição para
-          operação real, backup e parâmetros do TaxiDog.
+          Identidade oficial da Valéria, login facilitado Google (`spacepetbanhoetosa@gmail.com`),
+          proteção por PIN, migração de contatos e manual completo.
         </p>
       </div>
+
+      {/* Quick Start Actions Banner: Google Contacts Migration + Complete Manual */}
+      <section
+        className="surface-card"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 14,
+          background:
+            'linear-gradient(125deg, rgba(14,116,144,0.14) 0%, rgba(18,91,140,0.1) 100%)',
+          border: '1px solid rgba(14, 165, 233, 0.3)',
+        }}
+      >
+        <div style={{ flex: '1 1 280px' }}>
+          <h2 style={{ fontSize: '1.05rem', marginBottom: 4 }}>
+            Primeiros Passos da Operação Real
+          </h2>
+          <p style={{ fontSize: '0.86rem', color: 'var(--ink-secondary)', margin: 0 }}>
+            Migre os contatos de <strong>spacepetbanhoetosa@gmail.com</strong> (CSV/vCard ou celular
+            Android) e abra o manual ilustrado completo da Valéria.
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            id="btn-open-google-migration"
+            className="btn btn--primary"
+            onClick={() => setOnboardingOpen(true)}
+          >
+            <Users size={16} />
+            Migrar Contatos Google
+          </button>
+          <button
+            type="button"
+            id="btn-open-valeria-manual"
+            className="btn btn--secondary"
+            onClick={() => navigate('/manual')}
+          >
+            <BookOpen size={16} />
+            Manual da Valéria
+          </button>
+        </div>
+      </section>
+
+      {/* Facilitated Google Login Card */}
+      <section className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Mail size={20} color={googleClientConfigured ? 'var(--brand-mint)' : 'var(--brand-primary)'} />
+            <h2 style={{ fontSize: '1.08rem' }}>
+              Login Facilitado Google · spacepetbanhoetosa@gmail.com
+            </h2>
+          </div>
+          <span className={`badge ${googleClientConfigured ? 'badge--mint' : 'badge--amber'}`}>
+            {googleClientConfigured ? 'OAuth Google Ativo (One Tap)' : 'Autofill Google + PIN Ativo'}
+          </span>
+        </div>
+
+        <p style={{ fontSize: '0.88rem', color: 'var(--ink-secondary)', margin: 0 }}>
+          Sessão atual:{' '}
+          <strong>{operatorProfile?.email || 'spacepetbanhoetosa@gmail.com'}</strong> (
+          {operatorProfile?.authMethod === 'google'
+            ? 'Autenticado via Google · válido 30 dias'
+            : operatorProfile?.authMethod === 'team_pin'
+              ? 'Autenticado via PIN · sessão JWT 30 dias'
+              : 'Estação aberta — configure um PIN ou ative a trava Google abaixo'}
+          ).
+        </p>
+
+        <form onSubmit={handleSaveGoogleConfig} className="form-grid" style={{ paddingTop: 4 }}>
+          <label className="field field--full">
+            <span className="field__label">
+              Google OAuth Web Client ID (opcional — ativa botão oficial &ldquo;Continuar com
+              Google&rdquo; e sincronização direta de contatos)
+            </span>
+            <input
+              type="text"
+              className="input"
+              spellCheck={false}
+              placeholder="Ex.: 1234567890-abcxyz.apps.googleusercontent.com"
+              value={googleClientIdInput}
+              onChange={(e) => setGoogleClientIdInput(e.target.value)}
+            />
+          </label>
+
+          <label className="field field--full">
+            <span className="field__label">
+              Contas Google autorizadas (separadas por vírgula)
+            </span>
+            <input
+              type="text"
+              className="input"
+              spellCheck={false}
+              placeholder="spacepetbanhoetosa@gmail.com"
+              value={allowedEmailsInput}
+              onChange={(e) => setAllowedEmailsInput(e.target.value)}
+            />
+          </label>
+
+          <label
+            style={{
+              gridColumn: '1 / -1',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 10,
+              fontSize: '0.88rem',
+              fontWeight: 600,
+              cursor: googleClientIdInput.trim() ? 'pointer' : 'not-allowed',
+              opacity: googleClientIdInput.trim() ? 1 : 0.6,
+            }}
+          >
+            <input
+              type="checkbox"
+              disabled={!googleClientIdInput.trim()}
+              checked={googleLockToggle && Boolean(googleClientIdInput.trim())}
+              onChange={(e) => setGoogleLockToggle(e.target.checked)}
+              style={{ width: 18, height: 18 }}
+            />
+            Exigir login Google ou PIN para abrir a estação (mantém sessão por 30 dias em cada
+            aparelho)
+          </label>
+
+          <div
+            className="field--full"
+            style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}
+          >
+            <button
+              type="button"
+              className="btn btn--soft btn--sm"
+              onClick={() => void copyOrigin()}
+            >
+              <Copy size={14} /> Copiar URL Autorizada ({appOrigin})
+            </button>
+            <button type="submit" className="btn btn--primary" disabled={savingGoogle}>
+              <Save size={16} />
+              {savingGoogle ? 'Salvando...' : 'Salvar Login Google'}
+            </button>
+          </div>
+        </form>
+
+        <details style={{ fontSize: '0.84rem', color: 'var(--ink-secondary)' }}>
+          <summary style={{ cursor: 'pointer', fontWeight: 700, color: 'var(--brand-primary)' }}>
+            Como gerar seu Google Client ID gratuito em 60 segundos (sem programar)
+          </summary>
+          <ol style={{ margin: '8px 0 0', paddingLeft: 20, lineHeight: 1.65 }}>
+            <li>
+              Acesse{' '}
+              <a
+                href="https://console.cloud.google.com/apis/credentials?authuser=spacepetbanhoetosa@gmail.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: 'var(--brand-primary)', fontWeight: 700 }}
+              >
+                Google Cloud Console (Credenciais)
+              </a>{' '}
+              com <strong>spacepetbanhoetosa@gmail.com</strong>.
+            </li>
+            <li>
+              Clique em <strong>+ Criar Credenciais → ID do cliente OAuth → Aplicativo da Web</strong>.
+            </li>
+            <li>
+              Em <strong>Origens JavaScript autorizadas</strong>, cole{' '}
+              <code>{appOrigin}</code> e clique em Criar. Depois copie o código que termina em{' '}
+              <code>.apps.googleusercontent.com</code> e cole no campo acima! (Para sincronizar
+              contatos direto via API, ative também a <em>People API</em> no mesmo projeto.)
+            </li>
+          </ol>
+        </details>
+      </section>
 
       {/* Virtual Assistant & Free Neural Voice Studio */}
       <AssistantVoiceStudioCard />
@@ -546,6 +801,16 @@ export function AjustesPage() {
           </label>
         </div>
       </ModalDialog>
+
+      <ClientOnboardingModal
+        open={onboardingOpen}
+        onClose={() => setOnboardingOpen(false)}
+        onImported={async () => {
+          await refresh(true);
+        }}
+        notifyToast={notifyToast}
+        shopName={data?.settings.shopName || 'SpacePet Banho & Tosa'}
+      />
     </div>
   );
 }
