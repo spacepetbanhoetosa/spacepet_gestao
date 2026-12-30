@@ -10,10 +10,12 @@ import type {
 export interface ParsedImportRow {
   tutorName: string;
   tutorPhone: string;
+  tutorEmail?: string;
   neighborhood: string;
   addressLine: string;
   tutorNotes: string;
   petName: string;
+  hasExplicitPet?: boolean;
   species: PetSpecies;
   breed: string;
   size: PetSize;
@@ -241,18 +243,248 @@ function detectDelimiter(headerLine: string): string {
   return ',';
 }
 
-function mapHeaderIndex(headers: string[]): Record<string, number> {
-  const map: Record<string, number> = {};
+function splitCsvRecords(rawText: string): string[] {
+  const normalized = (rawText || '')
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n');
+
+  const records: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized[i];
+    if (ch === '"') {
+      if (inQuotes && normalized[i + 1] === '"') {
+        current += '""';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+        current += ch;
+      }
+    } else if (ch === '\n' && !inQuotes) {
+      const trimmed = current.trim();
+      if (trimmed) records.push(trimmed);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  const tail = current.trim();
+  if (tail) records.push(tail);
+  return records;
+}
+
+function pickBestBrazilianPhone(candidates: string[]): string {
+  const cleaned: string[] = [];
+  for (const raw of candidates) {
+    const parts = (raw || '').split(/\s*:::\s*|[|;]/);
+    for (const part of parts) {
+      const digits = normalizePhoneDigits(part);
+      if (digits.length >= 8) cleaned.push(digits);
+    }
+  }
+  if (!cleaned.length) return '';
+  const mobileBr11 = cleaned.find((d) => d.length === 11 && d[2] === '9');
+  if (mobileBr11) return mobileBr11;
+  const br10 = cleaned.find((d) => d.length === 10);
+  if (br10) return br10;
+  return cleaned.sort((a, b) => b.length - a.length)[0];
+}
+
+function pickFirstEmail(candidates: string[]): string {
+  for (const raw of candidates) {
+    const parts = (raw || '').split(/\s*:::\s*|[|;,]/);
+    for (const part of parts) {
+      const trimmed = part.trim();
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return trimmed.toLowerCase();
+    }
+  }
+  return '';
+}
+
+function extractPetHintsFromContact(
+  rawName: string,
+  rawNotes: string,
+  rawAddress: string
+): {
+  cleanTutorName: string;
+  petName: string;
+  hasExplicitPet: boolean;
+  species: PetSpecies;
+  breed: string;
+  size: PetSize;
+  perfumeLevel: PerfumeLevel;
+  healthAlerts: string[];
+  soloRideRequired: boolean;
+  neighborhood: string;
+  specialCare: string;
+} {
+  const cleanNameBase = (rawName || '').replace(/\s+/g, ' ').trim();
+  const cleanNotes = (rawNotes || '').replace(/\s+/g, ' ').trim();
+  const combined = `${cleanNameBase} ${cleanNotes} ${rawAddress || ''}`;
+  const normCombined = stripAccentsLower(combined);
+
+  // Detect breed & species from name or notes
+  let breed = '';
+  let species: PetSpecies = 'cao';
+  let size: PetSize = 'pequeno';
+  for (const b of KNOWN_BREEDS) {
+    if (b.pattern.test(normCombined)) {
+      breed = b.label;
+      species = b.species;
+      size = b.size;
+      break;
+    }
+  }
+
+  // Detect neighborhood
+  let neighborhood = '';
+  const neighborhoodKeys = Object.keys(SOROCABA_NEIGHBORHOOD_COORDS).sort(
+    (a, b) => b.length - a.length
+  );
+  for (const key of neighborhoodKeys) {
+    if (normCombined.includes(key)) {
+      neighborhood = SOROCABA_NEIGHBORHOOD_COORDS[key].label;
+      break;
+    }
+  }
+
+  // Detect perfume
+  let perfumeLevel: PerfumeLevel = 2;
+  if (/sem\s+perfume|zero\s+perfume|hipoalergen|alergia\s+a\s+perfume/.test(normCombined)) {
+    perfumeLevel = 0;
+  } else if (/perfume\s+suave|pouco\s+perfume|brisa/.test(normCombined)) {
+    perfumeLevel = 1;
+  } else if (/perfume\s+(?:forte|intenso)|bem\s+cheiros/.test(normCombined)) {
+    perfumeLevel = 3;
+  }
+
+  const healthAlerts: string[] = [];
+  if (/ouvido\s+sensiv|otite/.test(normCombined)) healthAlerts.push('Ouvido sensível');
+  if (/alergi/.test(normCombined)) healthAlerts.push('Alérgico');
+  if (/cardiopat/.test(normCombined)) healthAlerts.push('Cardiopata');
+  if (/idoso|senior/.test(normCombined)) healthAlerts.push('Pet sênior');
+
+  const soloRideRequired = /\bsolo\b|nao\s+agrupa|vai\s+sozinh|ansios/.test(normCombined);
+
+  // Try extracting explicit pet name from title or notes
+  let cleanTutorName = cleanNameBase;
+  let explicitPetName = '';
+
+  const parenMatch = cleanNameBase.match(/^(.+?)\s*\(([^()]+)\)\s*$/);
+  if (parenMatch) {
+    cleanTutorName = parenMatch[1].trim();
+    const inside = parenMatch[2].trim();
+    // Strip breed words if someone wrote "Thor Spitz" inside parentheses
+    let petCandidate = inside;
+    for (const b of KNOWN_BREEDS) {
+      petCandidate = petCandidate.replace(b.pattern, '').trim();
+    }
+    petCandidate = petCandidate.replace(/^[-–—:,\s]+|[-–—:,\s]+$/g, '');
+    if (petCandidate && petCandidate.length >= 2 && !/\d{4}/.test(petCandidate)) {
+      explicitPetName = petCandidate;
+    }
+  } else {
+    const dashMatch = cleanNameBase.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+    if (dashMatch) {
+      cleanTutorName = dashMatch[1].trim();
+      let right = dashMatch[2].trim();
+      for (const b of KNOWN_BREEDS) {
+        right = right.replace(b.pattern, '').trim();
+      }
+      right = right.replace(/\b(spacepet|cliente|tutor|pet|banho|tosa|taxidog)\b/gi, '').trim();
+      right = right.replace(/^[-–—:,\s]+|[-–—:,\s]+$/g, '');
+      const firstToken = right.split(/\s+/)[0] || '';
+      if (firstToken.length >= 2 && !/\d{3}/.test(firstToken)) {
+        explicitPetName = right.split(/\s+/).slice(0, 2).join(' ');
+      }
+    }
+  }
+
+  if (!explicitPetName && cleanNotes) {
+    const notePetMatch = cleanNotes.match(
+      /\bpet\s*[:=-]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9\s]{0,22}?)(?=[.,;\n|/-]|$)/i
+    );
+    if (notePetMatch?.[1]) {
+      explicitPetName = notePetMatch[1].trim();
+    }
+  }
+
+  const finalTutorName = cleanTutorName || cleanNameBase || 'Cliente Google';
+  const firstTutorWord = finalTutorName.split(/\s+/)[0] || 'Cliente';
+  const hasExplicitPet = Boolean(explicitPetName);
+  const petName = explicitPetName || `Pet de ${firstTutorWord}`;
+
+  return {
+    cleanTutorName: finalTutorName,
+    petName,
+    hasExplicitPet,
+    species,
+    breed: breed || 'SRD',
+    size,
+    perfumeLevel,
+    healthAlerts,
+    soloRideRequired,
+    neighborhood,
+    specialCare: cleanNotes,
+  };
+}
+
+function mapHeaderIndex(headers: string[]): Record<string, number | number[]> {
+  const map: Record<string, number | number[]> = {};
+  const pushArr = (key: string, idx: number) => {
+    const prev = map[key];
+    if (Array.isArray(prev)) prev.push(idx);
+    else if (typeof prev === 'number') map[key] = [prev, idx];
+    else map[key] = [idx];
+  };
+
   headers.forEach((raw, idx) => {
-    const h = stripAccentsLower(raw);
+    const h = stripAccentsLower(raw).replace(/\s+/g, ' ');
     if (!h) return;
-    if (/tutor|cliente|dono|responsavel|nome\s*cliente/.test(h)) map.tutorName = idx;
-    else if (/tel|whats|cel|fone|numero/.test(h)) map.tutorPhone = idx;
-    else if (/bairro/.test(h)) map.neighborhood = idx;
-    else if (/endereco|rua|logradouro|av/.test(h)) map.addressLine = idx;
-    else if (/obs\s*tutor|portaria/.test(h)) map.tutorNotes = idx;
-    else if (/^pet$|nome\s*(?:do\s*)?pet|animal|cao|cachorro|gato/.test(h)) map.petName = idx;
-    else if (/especie/.test(h)) map.species = idx;
+
+    // Google Contacts / Outlook split name columns
+    if (/^(first name|given name|primeiro nome)$/.test(h)) map.firstName = idx;
+    else if (/^(middle name|additional name|nome do meio)$/.test(h)) map.middleName = idx;
+    else if (/^(last name|family name|sobrenome)$/.test(h)) map.lastName = idx;
+    else if (/^(name|nome|full name|nome completo)$/.test(h) || /tutor|cliente|dono|responsavel|nome\s*cliente/.test(h)) {
+      if (map.tutorName === undefined) map.tutorName = idx;
+    }
+    // Multi-phone columns (Google / Outlook / SpacePet)
+    else if (
+      /^phone\s*\d*\s*-\s*value$/.test(h) ||
+      /^telefone\s*\d*\s*-\s*valor$/.test(h) ||
+      /^(mobile|primary|business|home)\s*phone$/.test(h) ||
+      /tel|whats|cel|fone|numero/.test(h)
+    ) {
+      pushArr('tutorPhones', idx);
+    }
+    // Emails
+    else if (
+      /^e-?mail\s*\d*\s*-\s*value$/.test(h) ||
+      /^e-?mail\s*address$/.test(h) ||
+      /\be-?mail\b/.test(h)
+    ) {
+      pushArr('tutorEmails', idx);
+    }
+    // Google address parts
+    else if (/^address\s*1\s*-\s*formatted$|^endereco\s*1\s*-\s*formatado$/.test(h)) {
+      map.addressFormatted = idx;
+    } else if (/^address\s*1\s*-\s*street$|^endereco\s*1\s*-\s*rua$/.test(h)) {
+      map.addressStreet = idx;
+    } else if (/^address\s*1\s*-\s*extended address$/.test(h)) {
+      map.addressExtended = idx;
+    } else if (/^address\s*1\s*-\s*(neighborhood|sublocality)$/.test(h) || /bairro/.test(h)) {
+      map.neighborhood = idx;
+    } else if (/endereco|rua|logradouro|^street$/.test(h)) {
+      map.addressLine = idx;
+    } else if (/obs\s*tutor|portaria/.test(h)) {
+      map.tutorNotes = idx;
+    } else if (/^pet$|nome\s*(?:do\s*)?pet|animal|cao|cachorro|gato/.test(h)) {
+      map.petName = idx;
+    } else if (/especie/.test(h)) map.species = idx;
     else if (/raca|breed/.test(h)) map.breed = idx;
     else if (/porte|tamanho|size/.test(h)) map.size = idx;
     else if (/pelagem|pelo/.test(h)) map.coatType = idx;
@@ -261,30 +493,37 @@ function mapHeaderIndex(headers: string[]): Record<string, number> {
     else if (/perfume|colonia|cheiro/.test(h)) map.perfumeLevel = idx;
     else if (/acessorio|laco|gravata|bandana/.test(h)) map.accessoryPref = idx;
     else if (/alergia|alerta|saude/.test(h)) map.healthAlerts = idx;
+    else if (/^(notes|notas|observacoes|biography)$/.test(h)) map.contactNotes = idx;
     else if (/cuidado|manejo|obs/.test(h)) map.specialCare = idx;
     else if (/lamina|corte|tosa/.test(h)) map.bladeNotes = idx;
     else if (/freq|ciclo|dias/.test(h)) map.idealFrequencyDays = idx;
     else if (/solo|separad/.test(h)) map.soloRideRequired = idx;
   });
+
   return map;
 }
 
 export function parseSpreadsheetImport(rawText: string): ParsedImportRow[] {
-  const lines = (rawText || '')
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-
+  const lines = splitCsvRecords(rawText);
   if (lines.length === 0) return [];
 
   const delimiter = detectDelimiter(lines[0]);
   const firstCells = splitDelimitedLine(lines[0], delimiter);
   const headerMap = mapHeaderIndex(firstCells);
+
+  const isGoogleOrOutlookContacts =
+    (headerMap.firstName !== undefined ||
+      headerMap.addressFormatted !== undefined ||
+      headerMap.addressStreet !== undefined ||
+      headerMap.contactNotes !== undefined ||
+      (headerMap.tutorEmails !== undefined && headerMap.petName === undefined)) &&
+    headerMap.petName === undefined;
+
   const hasHeader =
     headerMap.tutorName !== undefined ||
-    headerMap.tutorPhone !== undefined ||
+    headerMap.firstName !== undefined ||
+    headerMap.lastName !== undefined ||
+    headerMap.tutorPhones !== undefined ||
     headerMap.petName !== undefined;
 
   const dataLines = hasHeader ? lines.slice(1) : lines;
@@ -293,16 +532,81 @@ export function parseSpreadsheetImport(rawText: string): ParsedImportRow[] {
   for (const line of dataLines) {
     const cells = splitDelimitedLine(line, delimiter);
     const get = (key: string, positionalIdx: number): string => {
-      if (hasHeader && headerMap[key] !== undefined) {
-        return cells[headerMap[key]] || '';
+      const ref = headerMap[key];
+      if (hasHeader) {
+        if (typeof ref === 'number') return cells[ref] || '';
+        if (Array.isArray(ref) && ref.length > 0) return cells[ref[0]] || '';
+        return '';
       }
-      return hasHeader ? '' : cells[positionalIdx] || '';
+      return cells[positionalIdx] || '';
+    };
+    const getAll = (key: string, positionalIdx?: number): string[] => {
+      const ref = headerMap[key];
+      if (hasHeader) {
+        if (Array.isArray(ref)) return ref.map((idx) => cells[idx] || '').filter(Boolean);
+        if (typeof ref === 'number') return cells[ref] ? [cells[ref]] : [];
+        return [];
+      }
+      return positionalIdx !== undefined && cells[positionalIdx] ? [cells[positionalIdx]] : [];
     };
 
-    const tutorName = get('tutorName', 0);
-    const tutorPhone = normalizePhoneDigits(get('tutorPhone', 1));
+    const rawTutorCombined = [
+      get('firstName', 99),
+      get('middleName', 99),
+      get('lastName', 99),
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    const rawTutorName = get('tutorName', 0) || rawTutorCombined;
+    const tutorPhone = pickBestBrazilianPhone(getAll('tutorPhones', 1));
+    const tutorEmail = pickFirstEmail(getAll('tutorEmails'));
+
+    if (isGoogleOrOutlookContacts) {
+      const formattedAddr = get('addressFormatted', 99);
+      const streetAddr = [get('addressStreet', 99), get('addressExtended', 99)]
+        .filter(Boolean)
+        .join(', ')
+        .trim();
+      const rawAddress = (formattedAddr || streetAddr).replace(/\s*\n\s*/g, ', ').trim();
+      const rawNotes = get('contactNotes', 99) || get('specialCare', 99) || get('tutorNotes', 99);
+      if (!rawTutorName && !tutorPhone && !tutorEmail) continue;
+
+      const hints = extractPetHintsFromContact(rawTutorName, rawNotes, rawAddress);
+      const rawNeighborhood = get('neighborhood', 99) || hints.neighborhood;
+      const resolved = resolveSorocabaCoords(rawNeighborhood, rawAddress);
+
+      rows.push({
+        tutorName: hints.cleanTutorName,
+        tutorPhone,
+        tutorEmail: tutorEmail || undefined,
+        neighborhood: resolved.neighborhoodLabel,
+        addressLine: rawAddress || `${resolved.neighborhoodLabel}, Sorocaba - SP`,
+        tutorNotes: rawNotes,
+        petName: hints.petName,
+        hasExplicitPet: hints.hasExplicitPet,
+        species: hints.species,
+        breed: hints.breed,
+        size: hints.size,
+        coatType: hints.species === 'gato' ? 'curta' : 'media',
+        weightKg: hints.size === 'mini' ? 3 : hints.size === 'grande' ? 24 : 6,
+        temperament: hints.soloRideRequired ? 'timido' : 'calmo',
+        perfumeLevel: hints.perfumeLevel,
+        accessoryPref: 'laco',
+        specialCare: hints.specialCare,
+        healthAlerts: hints.healthAlerts,
+        bladeNotes: '',
+        idealFrequencyDays: 14,
+        soloRideRequired: hints.soloRideRequired,
+        lat: resolved.lat,
+        lng: resolved.lng,
+        sourceHint: 'google_contacts',
+      });
+      continue;
+    }
+
     const petName = get('petName', 2);
-    if (!tutorName && !petName) continue;
+    if (!rawTutorName && !petName) continue;
 
     const rawSpecies = get('species', 3);
     const rawBreed = get('breed', 4) || 'SRD';
@@ -313,7 +617,7 @@ export function parseSpreadsheetImport(rawText: string): ParsedImportRow[] {
     const addressLine = get('addressLine', 7) || 'Sorocaba - SP';
     const resolved = resolveSorocabaCoords(rawNeighborhood, addressLine);
     const perfumeLevel = parsePerfume(get('perfumeLevel', 8));
-    const specialCare = get('specialCare', 9);
+    const specialCare = get('specialCare', 9) || get('contactNotes', 99);
     const alertsRaw = get('healthAlerts', 10);
     const healthAlerts = alertsRaw
       ? alertsRaw
@@ -326,12 +630,14 @@ export function parseSpreadsheetImport(rawText: string): ParsedImportRow[] {
     const weightNum = Number((get('weightKg', 99) || '').replace(',', '.'));
 
     rows.push({
-      tutorName: tutorName || 'Tutor sem nome',
+      tutorName: rawTutorName || 'Tutor sem nome',
       tutorPhone,
+      tutorEmail: tutorEmail || undefined,
       neighborhood: resolved.neighborhoodLabel,
       addressLine,
       tutorNotes: get('tutorNotes', 99),
       petName: petName || 'Pet',
+      hasExplicitPet: Boolean(petName),
       species,
       breed: rawBreed,
       size,
@@ -351,6 +657,185 @@ export function parseSpreadsheetImport(rawText: string): ParsedImportRow[] {
     });
   }
 
+  return rows;
+}
+
+function decodeQuotedPrintableUtf8(input: string): string {
+  const bytes: number[] = [];
+  const cleaned = input.replace(/=\r?\n/g, '');
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (ch === '=' && /^[0-9A-Fa-f]{2}$/.test(cleaned.slice(i + 1, i + 3))) {
+      bytes.push(parseInt(cleaned.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      const encoded = new TextEncoder().encode(ch);
+      for (const b of encoded) bytes.push(b);
+    }
+  }
+  try {
+    return new TextDecoder('utf-8').decode(new Uint8Array(bytes));
+  } catch {
+    return cleaned;
+  }
+}
+
+function unescapeVCardValue(val: string): string {
+  return val
+    .replace(/\\n/gi, '\n')
+    .replace(/\\,/g, ',')
+    .replace(/\\;/g, ';')
+    .replace(/\\\\/g, '\\')
+    .trim();
+}
+
+export function parseVCardImport(rawVcf: string): ParsedImportRow[] {
+  const normalized = (rawVcf || '')
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n');
+
+  const cards = normalized.split(/BEGIN:VCARD/i).slice(1);
+  const rows: ParsedImportRow[] = [];
+
+  for (const rawCard of cards) {
+    const body = rawCard.split(/END:VCARD/i)[0] || '';
+    // Unfold RFC 6350/2426 continuation lines AND Quoted-Printable soft line breaks
+    const unfoldedLines = body
+      .replace(/=\n/g, '')
+      .replace(/\n[ \t]/g, '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    let fullName = '';
+    let structuredName = '';
+    const phones: string[] = [];
+    const emails: string[] = [];
+    let address = '';
+    const notes: string[] = [];
+
+    for (const line of unfoldedLines) {
+      const colonIdx = line.indexOf(':');
+      if (colonIdx <= 0) continue;
+      const metaRaw = line.slice(0, colonIdx);
+      const valRaw = line.slice(colonIdx + 1);
+      const metaParts = metaRaw.split(';');
+      const prop = (metaParts[0] || '').replace(/^item\d+\./i, '').toUpperCase();
+      const isQp = metaParts.some((p) => /QUOTED-PRINTABLE/i.test(p));
+      const decoded = unescapeVCardValue(isQp ? decodeQuotedPrintableUtf8(valRaw) : valRaw);
+
+      if (prop === 'FN' && !fullName) {
+        fullName = decoded;
+      } else if (prop === 'N' && !structuredName) {
+        const [last = '', first = '', middle = ''] = decoded.split(';');
+        structuredName = [first, middle, last].filter(Boolean).join(' ').trim();
+      } else if (prop === 'TEL') {
+        const isCell = /CELL|MOBILE|IPHONE|WHATS/i.test(metaRaw);
+        if (isCell) phones.unshift(decoded);
+        else phones.push(decoded);
+      } else if (prop === 'EMAIL') {
+        emails.push(decoded);
+      } else if (prop === 'ADR' && !address) {
+        const parts = decoded
+          .split(';')
+          .map((p) => p.trim())
+          .filter(Boolean);
+        address = parts.join(', ');
+      } else if (prop === 'NOTE' && decoded) {
+        notes.push(decoded);
+      }
+    }
+
+    const rawName = fullName || structuredName;
+    const tutorPhone = pickBestBrazilianPhone(phones);
+    const tutorEmail = pickFirstEmail(emails);
+    const rawNotes = notes.join(' · ');
+    if (!rawName && !tutorPhone && !tutorEmail) continue;
+
+    const hints = extractPetHintsFromContact(rawName, rawNotes, address);
+    const resolved = resolveSorocabaCoords(hints.neighborhood, address);
+
+    rows.push({
+      tutorName: hints.cleanTutorName,
+      tutorPhone,
+      tutorEmail: tutorEmail || undefined,
+      neighborhood: resolved.neighborhoodLabel,
+      addressLine: address || `${resolved.neighborhoodLabel}, Sorocaba - SP`,
+      tutorNotes: rawNotes,
+      petName: hints.petName,
+      hasExplicitPet: hints.hasExplicitPet,
+      species: hints.species,
+      breed: hints.breed,
+      size: hints.size,
+      coatType: hints.species === 'gato' ? 'curta' : 'media',
+      weightKg: hints.size === 'mini' ? 3 : hints.size === 'grande' ? 24 : 6,
+      temperament: hints.soloRideRequired ? 'timido' : 'calmo',
+      perfumeLevel: hints.perfumeLevel,
+      accessoryPref: 'laco',
+      specialCare: hints.specialCare,
+      healthAlerts: hints.healthAlerts,
+      bladeNotes: '',
+      idealFrequencyDays: 14,
+      soloRideRequired: hints.soloRideRequired,
+      lat: resolved.lat,
+      lng: resolved.lng,
+      sourceHint: 'google_contacts',
+    });
+  }
+
+  return rows;
+}
+
+export function parseAnyContactFile(rawText: string): ParsedImportRow[] {
+  if (/BEGIN:VCARD/i.test(rawText || '')) {
+    return parseVCardImport(rawText);
+  }
+  return parseSpreadsheetImport(rawText);
+}
+
+export function convertRawContactsToImportRows(
+  items: Array<{ name?: string; phone?: string; email?: string; address?: string; notes?: string }>
+): ParsedImportRow[] {
+  const rows: ParsedImportRow[] = [];
+  for (const item of items) {
+    const rawName = (item.name || '').trim();
+    const tutorPhone = pickBestBrazilianPhone(item.phone ? [item.phone] : []);
+    const tutorEmail = pickFirstEmail(item.email ? [item.email] : []);
+    const rawAddress = (item.address || '').trim();
+    const rawNotes = (item.notes || '').trim();
+    if (!rawName && !tutorPhone && !tutorEmail) continue;
+
+    const hints = extractPetHintsFromContact(rawName, rawNotes, rawAddress);
+    const resolved = resolveSorocabaCoords(hints.neighborhood, rawAddress);
+
+    rows.push({
+      tutorName: hints.cleanTutorName,
+      tutorPhone,
+      tutorEmail: tutorEmail || undefined,
+      neighborhood: resolved.neighborhoodLabel,
+      addressLine: rawAddress || `${resolved.neighborhoodLabel}, Sorocaba - SP`,
+      tutorNotes: rawNotes,
+      petName: hints.petName,
+      hasExplicitPet: hints.hasExplicitPet,
+      species: hints.species,
+      breed: hints.breed,
+      size: hints.size,
+      coatType: hints.species === 'gato' ? 'curta' : 'media',
+      weightKg: hints.size === 'mini' ? 3 : hints.size === 'grande' ? 24 : 6,
+      temperament: hints.soloRideRequired ? 'timido' : 'calmo',
+      perfumeLevel: hints.perfumeLevel,
+      accessoryPref: 'laco',
+      specialCare: hints.specialCare,
+      healthAlerts: hints.healthAlerts,
+      bladeNotes: '',
+      idealFrequencyDays: 14,
+      soloRideRequired: hints.soloRideRequired,
+      lat: resolved.lat,
+      lng: resolved.lng,
+      sourceHint: 'google_contacts',
+    });
+  }
   return rows;
 }
 

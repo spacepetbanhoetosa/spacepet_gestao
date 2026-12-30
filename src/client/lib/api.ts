@@ -3,6 +3,7 @@ import type {
   FinanceAppointmentRecord,
   FinancialEntry,
   LiveAlert,
+  OperatorProfile,
   PackagePlan,
   Pet,
   RouteOptimizationResult,
@@ -14,6 +15,21 @@ import type {
   Tutor,
 } from '../../shared/types';
 import { buildWaMeUrl } from '../../shared/whatsapp';
+
+export interface AuthSessionResponse {
+  authenticated: boolean;
+  requiresPin: boolean;
+  pinConfigured: boolean;
+  pinManagedBySecret: boolean;
+  googleClientId: string;
+  googleLockEnabled: boolean;
+  allowedGoogleEmails: string[];
+  primaryGoogleEmail: string;
+  operatorProfile: OperatorProfile | null;
+  authMode: 'cloudflare_access' | 'google' | 'team_pin' | 'open_workspace';
+  operator: string;
+  cloudWhatsappConfigured: boolean;
+}
 
 export interface BootstrapPayload {
   todayIso: string;
@@ -49,9 +65,16 @@ interface OutboxItem {
 const CACHE_KEY = 'spacepet_bootstrap_cache_v1';
 const OUTBOX_KEY = 'spacepet_offline_outbox_v1';
 const PIN_KEY = 'spacepet_team_pin';
+const SESSION_TOKEN_KEY = 'spacepet_session_token_v1';
+const OPERATOR_PROFILE_KEY = 'spacepet_operator_profile_v1';
 
 export function getAuthHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
+  const sessionToken =
+    localStorage.getItem(SESSION_TOKEN_KEY) || sessionStorage.getItem(SESSION_TOKEN_KEY);
+  if (sessionToken) {
+    headers['X-SpacePet-Session'] = sessionToken;
+  }
   const pin = sessionStorage.getItem(PIN_KEY) || localStorage.getItem(PIN_KEY);
   if (pin) {
     headers['X-SpacePet-Pin'] = pin;
@@ -76,25 +99,137 @@ export function clearStoredTeamPin(): void {
   sessionStorage.removeItem(PIN_KEY);
 }
 
-export function hasStoredTeamPin(): boolean {
-  return Boolean(sessionStorage.getItem(PIN_KEY) || localStorage.getItem(PIN_KEY));
+export function setStoredSession(token: string, profile: OperatorProfile | null): void {
+  localStorage.setItem(SESSION_TOKEN_KEY, token);
+  sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+  if (profile) {
+    const raw = JSON.stringify(profile);
+    localStorage.setItem(OPERATOR_PROFILE_KEY, raw);
+    sessionStorage.setItem(OPERATOR_PROFILE_KEY, raw);
+  }
 }
 
-export async function verifyTeamPin(pin: string): Promise<{ ok: boolean; error?: string }> {
+export function getStoredOperatorProfile(): OperatorProfile | null {
+  try {
+    const raw =
+      sessionStorage.getItem(OPERATOR_PROFILE_KEY) || localStorage.getItem(OPERATOR_PROFILE_KEY);
+    return raw ? (JSON.parse(raw) as OperatorProfile) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearAllStoredAuth(): void {
+  clearStoredTeamPin();
+  localStorage.removeItem(SESSION_TOKEN_KEY);
+  sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  localStorage.removeItem(OPERATOR_PROFILE_KEY);
+  sessionStorage.removeItem(OPERATOR_PROFILE_KEY);
+}
+
+export function hasStoredTeamPin(): boolean {
+  return Boolean(
+    localStorage.getItem(SESSION_TOKEN_KEY) ||
+      sessionStorage.getItem(SESSION_TOKEN_KEY) ||
+      sessionStorage.getItem(PIN_KEY) ||
+      localStorage.getItem(PIN_KEY)
+  );
+}
+
+export async function fetchAuthSession(): Promise<AuthSessionResponse | null> {
+  try {
+    const res = await fetch('/api/auth/session', {
+      headers: getAuthHeaders(),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as AuthSessionResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyTeamPin(
+  pin: string,
+  email?: string
+): Promise<{
+  ok: boolean;
+  error?: string;
+  sessionToken?: string;
+  operatorProfile?: OperatorProfile;
+}> {
   const res = await fetch('/api/auth/verify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin }),
+    body: JSON.stringify({ pin, email }),
   });
-  const payload = await res.json().catch(() => ({ ok: false }));
+  const payload = (await res.json().catch(() => ({ ok: false }))) as {
+    ok?: boolean;
+    error?: string;
+    sessionToken?: string;
+    operatorProfile?: OperatorProfile;
+  };
   if (res.ok && payload.ok) {
-    return { ok: true };
+    if (payload.sessionToken) {
+      setStoredSession(payload.sessionToken, payload.operatorProfile || null);
+    }
+    return {
+      ok: true,
+      sessionToken: payload.sessionToken,
+      operatorProfile: payload.operatorProfile,
+    };
   }
   return { ok: false, error: payload.error || 'PIN incorreto. Confira com a Valéria.' };
 }
 
+export async function verifyGoogleAuth(payload: {
+  credential?: string;
+  accessToken?: string;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  sessionToken?: string;
+  operatorProfile?: OperatorProfile;
+}> {
+  const res = await fetch('/api/auth/google', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({ ok: false }))) as {
+    ok?: boolean;
+    error?: string;
+    sessionToken?: string;
+    operatorProfile?: OperatorProfile;
+  };
+  if (res.ok && data.ok && data.sessionToken) {
+    setStoredSession(data.sessionToken, data.operatorProfile || null);
+    return {
+      ok: true,
+      sessionToken: data.sessionToken,
+      operatorProfile: data.operatorProfile,
+    };
+  }
+  return {
+    ok: false,
+    error: data.error || 'Não foi possível validar sua conta Google agora.',
+  };
+}
+
+export async function saveGoogleAuthConfig(config: {
+  googleClientId: string;
+  allowedGoogleEmails: string[];
+  googleLockEnabled: boolean;
+}): Promise<{ settings: ShopSettings } | null> {
+  const { data } = await apiRequest<{ ok: boolean; settings: ShopSettings }>(
+    'POST',
+    '/api/auth/google/config',
+    config
+  );
+  return data ? { settings: data.settings } : null;
+}
+
 function emitPinRequired(): void {
-  clearStoredTeamPin();
+  clearAllStoredAuth();
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('spacepet:pin-required'));
   }
@@ -164,7 +299,7 @@ export async function fetchBootstrap(date?: string): Promise<{
     if (res.status === 401) {
       const err = await res.json().catch(() => ({}));
       if (err.requiresPin) {
-        clearStoredTeamPin();
+        clearAllStoredAuth();
       }
       throw Object.assign(new Error(err.error || 'Não autorizado'), {
         requiresPin: Boolean(err.requiresPin),

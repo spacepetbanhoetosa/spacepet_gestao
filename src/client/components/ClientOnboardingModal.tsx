@@ -1,17 +1,25 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Copy,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   Link2,
   MessageCircle,
+  Search,
+  Smartphone,
   Upload,
+  Users,
 } from 'lucide-react';
 import { ModalDialog } from './ModalDialog';
+import { useWorkspace } from '../context/WorkspaceContext';
 import { apiRequest } from '../lib/api';
+import { requestGoogleAccessToken } from '../lib/googleIdentity';
 import {
   SAMPLE_CSV_TEMPLATE,
+  convertRawContactsToImportRows,
+  parseAnyContactFile,
   parseFreeformWhatsappList,
   parseSpreadsheetImport,
   type ParsedImportRow,
@@ -27,6 +35,28 @@ interface ClientOnboardingModalProps {
   shopName?: string;
 }
 
+interface EditableImportItem {
+  key: string;
+  selected: boolean;
+  row: ParsedImportRow;
+}
+
+interface NavigatorWithContacts extends Navigator {
+  contacts?: {
+    select: (
+      properties: string[],
+      options?: { multiple?: boolean }
+    ) => Promise<
+      Array<{
+        name?: string[];
+        tel?: string[];
+        email?: string[];
+        address?: Array<{ formatted?: string; addressLine?: string[] }>;
+      }>
+    >;
+  };
+}
+
 export function ClientOnboardingModal({
   open,
   onClose,
@@ -34,15 +64,29 @@ export function ClientOnboardingModal({
   notifyToast,
   shopName = 'SpacePet Banho & Tosa',
 }: ClientOnboardingModalProps) {
-  const [tab, setTab] = useState<'link' | 'whatsapp' | 'csv'>('link');
+  const { googleClientId, primaryGoogleEmail } = useWorkspace();
+  const [tab, setTab] = useState<'google' | 'link' | 'whatsapp' | 'csv'>('google');
   const [invitePhone, setInvitePhone] = useState('');
   const [whatsappRaw, setWhatsappRaw] = useState('');
   const [csvRaw, setCsvRaw] = useState('');
+  const [googleItems, setGoogleItems] = useState<EditableImportItem[]>([]);
+  const [manualItems, setManualItems] = useState<EditableImportItem[]>([]);
+  const [onlyWithPhone, setOnlyWithPhone] = useState(true);
+  const [searchFilter, setSearchFilter] = useState('');
+  const [syncingGoogle, setSyncingGoogle] = useState(false);
   const [importing, setImporting] = useState(false);
   const captionId = useId();
 
+  const targetGoogleEmail = primaryGoogleEmail || 'spacepetbanhoetosa@gmail.com';
   const intakeUrl =
-    typeof window !== 'undefined' ? `${window.location.origin}/cadastro` : 'https://spacepet-gestao.spacepetbanhoetosa.workers.dev/cadastro';
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/cadastro`
+      : 'https://spacepet-gestao.spacepetbanhoetosa.workers.dev/cadastro';
+
+  const supportsContactPicker =
+    typeof navigator !== 'undefined' &&
+    'contacts' in navigator &&
+    typeof (navigator as NavigatorWithContacts).contacts?.select === 'function';
 
   const inviteMessage =
     `Olá! ✨ Aqui é a Valéria, da *${shopName}*.\n\n` +
@@ -50,11 +94,54 @@ export function ClientOnboardingModal({
     `${intakeUrl}\n\n` +
     `Assim que preencher, já me avisa por aqui que eu confirmo seu próximo horário! 🐾`;
 
-  const previewRows: ParsedImportRow[] = useMemo(() => {
-    if (tab === 'whatsapp') return parseFreeformWhatsappList(whatsappRaw);
-    if (tab === 'csv') return parseSpreadsheetImport(csvRaw);
-    return [];
+  // Recompute manual items when WhatsApp or CSV textarea changes
+  useEffect(() => {
+    if (tab === 'whatsapp') {
+      const parsed = parseFreeformWhatsappList(whatsappRaw);
+      setManualItems(
+        parsed.map((row, idx) => ({
+          key: `wa-${idx}-${row.tutorPhone}-${row.petName}`,
+          selected: true,
+          row,
+        }))
+      );
+    } else if (tab === 'csv') {
+      const parsed = parseSpreadsheetImport(csvRaw);
+      setManualItems(
+        parsed.map((row, idx) => ({
+          key: `csv-${idx}-${row.tutorPhone}-${row.petName}`,
+          selected: true,
+          row,
+        }))
+      );
+    }
   }, [tab, whatsappRaw, csvRaw]);
+
+  const activeItems = tab === 'google' ? googleItems : manualItems;
+  const setActiveItems = tab === 'google' ? setGoogleItems : setManualItems;
+
+  const visibleItems = useMemo(() => {
+    const q = searchFilter.trim().toLowerCase();
+    return activeItems.filter((item) => {
+      if (tab === 'google' && onlyWithPhone && !item.row.tutorPhone) return false;
+      if (!q) return true;
+      return (
+        item.row.tutorName.toLowerCase().includes(q) ||
+        item.row.petName.toLowerCase().includes(q) ||
+        item.row.tutorPhone.toLowerCase().includes(q) ||
+        item.row.breed.toLowerCase().includes(q) ||
+        item.row.neighborhood.toLowerCase().includes(q)
+      );
+    });
+  }, [activeItems, tab, onlyWithPhone, searchFilter]);
+
+  const selectedToImport = useMemo(
+    () =>
+      activeItems.filter(
+        (item) => item.selected && (!(tab === 'google' && onlyWithPhone) || Boolean(item.row.tutorPhone))
+      ),
+    [activeItems, tab, onlyWithPhone]
+  );
 
   const copyText = async (text: string, label: string) => {
     try {
@@ -78,6 +165,121 @@ export function ClientOnboardingModal({
     notifyToast('Planilha modelo (.csv) baixada!');
   };
 
+  const handleGoogleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result || '');
+      const parsed = parseAnyContactFile(content);
+      setGoogleItems(
+        parsed.map((row, idx) => ({
+          key: `gc-${idx}-${row.tutorPhone}-${row.tutorName}`,
+          selected: true,
+          row,
+        }))
+      );
+      setSearchFilter('');
+      if (parsed.length === 0) {
+        notifyToast('Nenhum contato válido encontrado no arquivo. Confira se é .csv ou .vcf do Google.');
+      } else {
+        const withPhone = parsed.filter((r) => Boolean(r.tutorPhone)).length;
+        notifyToast(`${parsed.length} contato(s) carregado(s) (${withPhone} com telefone)!`);
+      }
+    };
+    reader.readAsText(file, 'UTF-8');
+    e.target.value = '';
+  };
+
+  const handleAndroidContactPicker = async () => {
+    const nav = navigator as NavigatorWithContacts;
+    if (!nav.contacts?.select) {
+      notifyToast('Seletor nativo disponível apenas no Chrome Android.');
+      return;
+    }
+    try {
+      const picked = await nav.contacts.select(['name', 'tel', 'email', 'address'], {
+        multiple: true,
+      });
+      if (!picked.length) return;
+      const converted = convertRawContactsToImportRows(
+        picked.map((c) => ({
+          name: c.name?.[0] || '',
+          phone: c.tel?.[0] || '',
+          email: c.email?.[0] || '',
+          address:
+            c.address?.[0]?.formatted || c.address?.[0]?.addressLine?.join(', ') || '',
+        }))
+      );
+      setGoogleItems(
+        converted.map((row, idx) => ({
+          key: `and-${Date.now()}-${idx}-${row.tutorPhone}`,
+          selected: true,
+          row,
+        }))
+      );
+      setOnlyWithPhone(false);
+      notifyToast(`${converted.length} contato(s) selecionado(s) do celular!`);
+    } catch {
+      notifyToast('Seleção de contatos cancelada.');
+    }
+  };
+
+  const handleDirectGooglePeopleSync = async () => {
+    if (!googleClientId) {
+      notifyToast('Configure o Google Client ID em Ajustes para puxar direto via API.');
+      return;
+    }
+    setSyncingGoogle(true);
+    try {
+      const accessToken = await requestGoogleAccessToken({
+        clientId: googleClientId,
+        scope: 'https://www.googleapis.com/auth/contacts.readonly',
+        hint: targetGoogleEmail,
+      });
+      const res = await fetch(
+        'https://people.googleapis.com/v1/people/me/connections?personFields=names,phoneNumbers,emailAddresses,addresses,biographies&pageSize=1000',
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        }
+      );
+      if (!res.ok) {
+        throw new Error(
+          `Falha ao ler Google Contatos (${res.status}). Confirme se a People API está ativada no Google Cloud.`
+        );
+      }
+      const data = (await res.json()) as {
+        connections?: Array<{
+          names?: Array<{ displayName?: string }>;
+          phoneNumbers?: Array<{ value?: string; canonicalForm?: string }>;
+          emailAddresses?: Array<{ value?: string }>;
+          addresses?: Array<{ formattedValue?: string }>;
+          biographies?: Array<{ value?: string }>;
+        }>;
+      };
+      const raw = (data.connections || []).map((p) => ({
+        name: p.names?.[0]?.displayName || '',
+        phone: p.phoneNumbers?.map((ph) => ph.canonicalForm || ph.value || '').join(' ::: ') || '',
+        email: p.emailAddresses?.[0]?.value || '',
+        address: p.addresses?.[0]?.formattedValue || '',
+        notes: p.biographies?.[0]?.value || '',
+      }));
+      const converted = convertRawContactsToImportRows(raw);
+      setGoogleItems(
+        converted.map((row, idx) => ({
+          key: `papi-${idx}-${row.tutorPhone}-${row.tutorName}`,
+          selected: Boolean(row.tutorPhone),
+          row,
+        }))
+      );
+      notifyToast(`${converted.length} contato(s) sincronizado(s) de ${targetGoogleEmail}!`);
+    } catch (err) {
+      notifyToast((err as Error).message);
+    } finally {
+      setSyncingGoogle(false);
+    }
+  };
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -87,27 +289,53 @@ export function ClientOnboardingModal({
       notifyToast(`Arquivo "${file.name}" carregado para pré-visualização!`);
     };
     reader.readAsText(file, 'UTF-8');
+    e.target.value = '';
+  };
+
+  const updateItemField = (
+    key: string,
+    patch: Partial<Pick<ParsedImportRow, 'petName' | 'tutorName' | 'breed' | 'neighborhood'>>
+  ) => {
+    setActiveItems((prev) =>
+      prev.map((item) => (item.key === key ? { ...item, row: { ...item.row, ...patch } } : item))
+    );
+  };
+
+  const toggleItem = (key: string) => {
+    setActiveItems((prev) =>
+      prev.map((item) => (item.key === key ? { ...item, selected: !item.selected } : item))
+    );
+  };
+
+  const setAllVisibleSelected = (checked: boolean) => {
+    const visibleKeys = new Set(visibleItems.map((i) => i.key));
+    setActiveItems((prev) =>
+      prev.map((item) => (visibleKeys.has(item.key) ? { ...item, selected: checked } : item))
+    );
   };
 
   const handleConfirmImport = async () => {
-    if (previewRows.length === 0) {
-      notifyToast('Cole ou carregue ao menos 1 linha válida antes de importar.');
+    if (selectedToImport.length === 0) {
+      notifyToast('Selecione ao menos 1 contato válido antes de importar.');
       return;
     }
     setImporting(true);
     try {
+      const payloadRows = selectedToImport.map((i) => i.row);
       const { data } = await apiRequest<{
         tutorsCreated: number;
         tutorsMerged: number;
         petsCreated: number;
-      }>('POST', '/api/onboarding/import-batch', { rows: previewRows });
+      }>('POST', '/api/onboarding/import-batch', { rows: payloadRows });
 
       await onImported();
       notifyToast(
-        `Importação concluída: ${data?.petsCreated ?? previewRows.length} pet(s), ${data?.tutorsCreated ?? 0} novo(s) tutor(es) e ${data?.tutorsMerged ?? 0} agrupado(s)!`
+        `Migração concluída: ${data?.petsCreated ?? payloadRows.length} pet(s), ${data?.tutorsCreated ?? 0} novo(s) tutor(es) e ${data?.tutorsMerged ?? 0} agrupado(s)!`
       );
       setWhatsappRaw('');
       setCsvRaw('');
+      setGoogleItems([]);
+      setManualItems([]);
       onClose();
     } catch (err) {
       notifyToast((err as Error).message);
@@ -120,8 +348,8 @@ export function ClientOnboardingModal({
     <ModalDialog
       open={open}
       onClose={onClose}
-      title="Central de Auto-Cadastro & Importação em Lote"
-      maxWidth={780}
+      title="Central de Migração Google Contatos & Auto-Cadastro"
+      maxWidth={880}
       footer={
         <>
           <button type="button" className="btn btn--secondary" onClick={onClose}>
@@ -131,19 +359,28 @@ export function ClientOnboardingModal({
             <button
               type="button"
               className="btn btn--primary"
-              disabled={importing || previewRows.length === 0}
+              disabled={importing || selectedToImport.length === 0}
               onClick={() => void handleConfirmImport()}
             >
               <CheckCircle2 size={16} />
               {importing
                 ? 'Importando...'
-                : `Importar ${previewRows.length} pet(s) agora`}
+                : `Importar ${selectedToImport.length} selecionado(s) agora`}
             </button>
           ) : null}
         </>
       }
     >
       <div className="onboarding-tabs" role="tablist" aria-label="Canais de cadastro rápido">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'google'}
+          className={`onboarding-tab ${tab === 'google' ? 'onboarding-tab--active' : ''}`}
+          onClick={() => setTab('google')}
+        >
+          <Users size={15} /> Google Contatos
+        </button>
         <button
           type="button"
           role="tab"
@@ -160,7 +397,7 @@ export function ClientOnboardingModal({
           className={`onboarding-tab ${tab === 'whatsapp' ? 'onboarding-tab--active' : ''}`}
           onClick={() => setTab('whatsapp')}
         >
-          <MessageCircle size={15} /> Colar WhatsApp / Caderno
+          <MessageCircle size={15} /> Colar WhatsApp
         </button>
         <button
           type="button"
@@ -172,6 +409,91 @@ export function ClientOnboardingModal({
           <FileSpreadsheet size={15} /> Planilha Excel / CSV
         </button>
       </div>
+
+      {tab === 'google' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div
+            style={{
+              padding: 14,
+              borderRadius: 14,
+              background: 'rgba(14, 165, 233, 0.08)',
+              border: '1px solid rgba(14, 165, 233, 0.28)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <strong style={{ fontSize: '0.94rem' }}>
+              Passo a passo rápido para migrar de <code>{targetGoogleEmail}</code> (30 segundos):
+            </strong>
+            <ol style={{ margin: 0, paddingLeft: 20, fontSize: '0.86rem', color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
+              <li>
+                Clique no botão abaixo para abrir o Google Contatos já na conta{' '}
+                <strong>{targetGoogleEmail}</strong>.
+              </li>
+              <li>
+                No menu esquerdo ou topo direito, clique em <strong>Exportar</strong> → escolha{' '}
+                <strong>CSV do Google</strong> (ou <strong>vCard / .vcf</strong> no celular).
+              </li>
+              <li>
+                Volte aqui e clique em <strong>Carregar arquivo (.CSV ou .VCF)</strong> para
+                revisar, desmarcar contatos pessoais e editar o nome dos pets antes de importar!
+              </li>
+            </ol>
+
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', paddingTop: 2 }}>
+              <a
+                href={`https://contacts.google.com/?authuser=${encodeURIComponent(targetGoogleEmail)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn--secondary btn--sm"
+              >
+                <ExternalLink size={15} /> 1. Abrir Google Contatos
+              </a>
+
+              <label className="btn btn--primary btn--sm" style={{ cursor: 'pointer' }}>
+                <Upload size={15} /> 2. Carregar arquivo (.CSV ou .VCF)
+                <input
+                  type="file"
+                  accept=".csv,.vcf,.tsv,.txt,text/csv,text/vcard,text/x-vcard"
+                  className="visually-hidden"
+                  onChange={handleGoogleFileUpload}
+                />
+              </label>
+
+              {supportsContactPicker ? (
+                <button
+                  type="button"
+                  className="btn btn--soft btn--sm"
+                  onClick={() => void handleAndroidContactPicker()}
+                >
+                  <Smartphone size={15} /> Agenda do Celular (1 toque)
+                </button>
+              ) : null}
+
+              {googleClientId ? (
+                <button
+                  type="button"
+                  className="btn btn--soft btn--sm"
+                  disabled={syncingGoogle}
+                  onClick={() => void handleDirectGooglePeopleSync()}
+                >
+                  <Users size={15} />{' '}
+                  {syncingGoogle ? 'Sincronizando...' : 'Puxar direto via API Google'}
+                </button>
+              ) : null}
+            </div>
+
+            {!googleClientId ? (
+              <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
+                Dica: o arquivo <code>.csv</code> / <code>.vcf</code> funciona imediatamente sem
+                configurar API. Se quiser puxar contatos em 1 clique direto da nuvem Google, cole
+                seu Client ID em <strong>Estação &amp; Ajustes → Login Facilitado Google</strong>.
+              </p>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       {tab === 'link' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -318,51 +640,169 @@ export function ClientOnboardingModal({
         </div>
       ) : null}
 
-      {tab !== 'link' && previewRows.length > 0 ? (
-        <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div id={captionId} style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--brand-primary)' }}>
-            Pré-visualização ({previewRows.length} pet(s) prontos para importar · tutores repetidos
-            pelo telefone serão agrupados automaticamente):
+      {tab !== 'link' && activeItems.length > 0 ? (
+        <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+            }}
+          >
+            <div id={captionId} style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--brand-primary)' }}>
+              Pré-visualização: {selectedToImport.length} de {activeItems.length} selecionado(s) ·
+              edite Pet, Raça ou Bairro direto na tabela
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={() => setAllVisibleSelected(true)}
+              >
+                Marcar visíveis
+              </button>
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={() => setAllVisibleSelected(false)}
+              >
+                Desmarcar visíveis
+              </button>
+            </div>
           </div>
+
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ position: 'relative', flex: '1 1 220px' }}>
+              <Search
+                size={15}
+                style={{
+                  position: 'absolute',
+                  left: 10,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'var(--ink-muted)',
+                  pointerEvents: 'none',
+                }}
+              />
+              <input
+                type="search"
+                className="input"
+                style={{ width: '100%', paddingLeft: 32, minHeight: 36, fontSize: '0.84rem' }}
+                placeholder="Filtrar por nome, pet ou telefone..."
+                value={searchFilter}
+                onChange={(e) => setSearchFilter(e.target.value)}
+              />
+            </div>
+
+            {tab === 'google' ? (
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={onlyWithPhone}
+                  onChange={(e) => setOnlyWithPhone(e.target.checked)}
+                />
+                Apenas contatos com telefone
+              </label>
+            ) : null}
+          </div>
+
           <div
             tabIndex={0}
             role="region"
             aria-labelledby={captionId}
             className="table-wrapper"
+            style={{ maxHeight: 360, overflowY: 'auto' }}
           >
             <table className="responsive-table">
               <thead>
                 <tr>
+                  <th style={{ width: 38 }}>Sel.</th>
                   <th>Pet</th>
                   <th>Tutor</th>
+                  <th>Raça</th>
                   <th>WhatsApp</th>
                   <th>Bairro</th>
-                  <th>Perfume</th>
-                  <th>Alertas</th>
+                  <th>Perfume / Alertas</th>
                 </tr>
               </thead>
               <tbody>
-                {previewRows.map((row, idx) => (
-                  <tr key={`${row.tutorPhone}-${row.petName}-${idx}`}>
-                    <th>
-                      {row.petName}{' '}
-                      <span style={{ fontWeight: 500, color: 'var(--ink-muted)' }}>
-                        ({row.breed})
-                      </span>
-                    </th>
-                    <td data-label="Tutor">{row.tutorName}</td>
-                    <td data-label="WhatsApp" className="tabular">
-                      {row.tutorPhone || '—'}
-                    </td>
-                    <td data-label="Bairro">{row.neighborhood}</td>
-                    <td data-label="Perfume">{PERFUME_LABELS[row.perfumeLevel].short}</td>
-                    <td data-label="Alertas">
-                      {[...row.healthAlerts, row.soloRideRequired ? 'TaxiDog Solo' : '']
-                        .filter(Boolean)
-                        .join(', ') || 'Nenhum'}
-                    </td>
-                  </tr>
-                ))}
+                {visibleItems.map((item) => {
+                  const { row } = item;
+                  return (
+                    <tr key={item.key} style={{ opacity: item.selected ? 1 : 0.55 }}>
+                      <td data-label="Selecionar">
+                        <input
+                          type="checkbox"
+                          checked={item.selected}
+                          aria-label={`Importar ${row.tutorName}`}
+                          onChange={() => toggleItem(item.key)}
+                        />
+                      </td>
+                      <td data-label="Pet">
+                        <input
+                          type="text"
+                          className="input"
+                          style={{ minHeight: 32, padding: '4px 8px', fontSize: '0.82rem', minWidth: 112 }}
+                          value={row.petName}
+                          aria-label={`Nome do pet de ${row.tutorName}`}
+                          onChange={(e) => updateItemField(item.key, { petName: e.target.value })}
+                        />
+                      </td>
+                      <td data-label="Tutor">
+                        <input
+                          type="text"
+                          className="input"
+                          style={{ minHeight: 32, padding: '4px 8px', fontSize: '0.82rem', minWidth: 130 }}
+                          value={row.tutorName}
+                          aria-label={`Nome do tutor ${row.tutorName}`}
+                          onChange={(e) => updateItemField(item.key, { tutorName: e.target.value })}
+                        />
+                      </td>
+                      <td data-label="Raça">
+                        <input
+                          type="text"
+                          className="input"
+                          style={{ minHeight: 32, padding: '4px 8px', fontSize: '0.82rem', minWidth: 100 }}
+                          value={row.breed}
+                          aria-label={`Raça do pet de ${row.tutorName}`}
+                          onChange={(e) => updateItemField(item.key, { breed: e.target.value })}
+                        />
+                      </td>
+                      <td data-label="WhatsApp" className="tabular" style={{ fontSize: '0.82rem' }}>
+                        {row.tutorPhone || '—'}
+                      </td>
+                      <td data-label="Bairro">
+                        <input
+                          type="text"
+                          className="input"
+                          style={{ minHeight: 32, padding: '4px 8px', fontSize: '0.82rem', minWidth: 115 }}
+                          value={row.neighborhood}
+                          aria-label={`Bairro de ${row.tutorName}`}
+                          onChange={(e) =>
+                            updateItemField(item.key, { neighborhood: e.target.value })
+                          }
+                        />
+                      </td>
+                      <td data-label="Perfume / Alertas" style={{ fontSize: '0.78rem' }}>
+                        {PERFUME_LABELS[row.perfumeLevel].short}
+                        {[...row.healthAlerts, row.soloRideRequired ? 'Solo' : ''].length > 0
+                          ? ` · ${[...row.healthAlerts, row.soloRideRequired ? 'Solo' : ''].join(', ')}`
+                          : ''}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

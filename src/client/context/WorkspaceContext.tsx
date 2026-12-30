@@ -1,14 +1,18 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
-  clearStoredTeamPin,
+  clearAllStoredAuth,
+  fetchAuthSession,
   fetchBootstrap,
   flushOfflineOutbox,
   getOutboxQueue,
+  getStoredOperatorProfile,
   setStoredTeamPin,
+  verifyGoogleAuth,
   verifyTeamPin,
   type BootstrapPayload,
 } from '../lib/api';
-import type { PerfumeLevel, TaxiMode } from '../../shared/types';
+import { disableGoogleAutoSelect } from '../lib/googleIdentity';
+import type { OperatorProfile, PerfumeLevel, TaxiMode } from '../../shared/types';
 
 export interface NewMissionPrefill {
   petId?: string;
@@ -24,6 +28,8 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+const DEFAULT_PRIMARY_GOOGLE_EMAIL = 'spacepetbanhoetosa@gmail.com';
+
 interface WorkspaceContextValue {
   data: BootstrapPayload | null;
   loading: boolean;
@@ -31,7 +37,13 @@ interface WorkspaceContextValue {
   requiresPin: boolean;
   pinError: string | null;
   verifyingPin: boolean;
-  submitPin: (pin: string) => Promise<void>;
+  pinConfigured: boolean;
+  googleClientId: string;
+  googleLockEnabled: boolean;
+  primaryGoogleEmail: string;
+  operatorProfile: OperatorProfile | null;
+  submitPin: (pin: string, email?: string) => Promise<void>;
+  submitGoogleAuth: (payload: { credential?: string; accessToken?: string }) => Promise<void>;
   lockStation: () => void;
   selectedDate: string;
   setSelectedDate: (iso: string) => void;
@@ -65,6 +77,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [requiresPin, setRequiresPin] = useState<boolean>(false);
   const [pinError, setPinError] = useState<string | null>(null);
   const [verifyingPin, setVerifyingPin] = useState<boolean>(false);
+  const [pinConfigured, setPinConfigured] = useState<boolean>(false);
+  const [googleClientId, setGoogleClientId] = useState<string>('');
+  const [googleLockEnabled, setGoogleLockEnabled] = useState<boolean>(false);
+  const [primaryGoogleEmail, setPrimaryGoogleEmail] = useState<string>(DEFAULT_PRIMARY_GOOGLE_EMAIL);
+  const [operatorProfile, setOperatorProfile] = useState<OperatorProfile | null>(() =>
+    getStoredOperatorProfile()
+  );
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -107,6 +126,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const syncAuthMetadata = useCallback(async () => {
+    const info = await fetchAuthSession();
+    if (!info) return;
+    setPinConfigured(Boolean(info.pinConfigured));
+    setGoogleClientId(info.googleClientId || '');
+    setGoogleLockEnabled(Boolean(info.googleLockEnabled));
+    setPrimaryGoogleEmail(info.primaryGoogleEmail || DEFAULT_PRIMARY_GOOGLE_EMAIL);
+    if (info.operatorProfile) {
+      setOperatorProfile(info.operatorProfile);
+    }
+  }, []);
+
   const loadData = useCallback(
     async (dateArg?: string, silent?: boolean) => {
       if (!silent) setLoading(true);
@@ -118,6 +149,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           setSelectedDateState(res.payload.selectedDate);
         }
         setFromOfflineCache(res.fromOfflineCache);
+        setPinConfigured(Boolean(res.payload.settings.pinConfigured));
+        if (res.payload.settings.googleClientId !== undefined) {
+          setGoogleClientId(res.payload.settings.googleClientId || '');
+        }
+        if (res.payload.settings.googleLockEnabled !== undefined) {
+          setGoogleLockEnabled(Boolean(res.payload.settings.googleLockEnabled));
+        }
+        if (res.payload.settings.allowedGoogleEmails?.[0]) {
+          setPrimaryGoogleEmail(res.payload.settings.allowedGoogleEmails[0]);
+        }
         setRequiresPin(false);
         setPinError(null);
         setPendingOutboxCount(getOutboxQueue().length);
@@ -125,6 +166,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         if ((err as { requiresPin?: boolean })?.requiresPin) {
           setRequiresPin(true);
           setData(null);
+          void syncAuthMetadata();
         } else {
           setError((err as Error).message || 'Erro ao carregar dados da estação');
         }
@@ -132,8 +174,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setLoading(false);
       }
     },
-    []
+    [syncAuthMetadata]
   );
+
+  useEffect(() => {
+    void syncAuthMetadata();
+  }, [syncAuthMetadata]);
 
   useEffect(() => {
     void loadData(selectedDate || undefined);
@@ -143,11 +189,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const onPinRequired = () => {
       setRequiresPin(true);
       setData(null);
-      setPinError('Sessão bloqueada. Informe o PIN da equipe SpacePet.');
+      setOperatorProfile(null);
+      setPinError(`Sessão bloqueada. Entre com ${DEFAULT_PRIMARY_GOOGLE_EMAIL} ou informe o PIN da equipe.`);
+      void syncAuthMetadata();
     };
     window.addEventListener('spacepet:pin-required', onPinRequired);
     return () => window.removeEventListener('spacepet:pin-required', onPinRequired);
-  }, []);
+  }, [syncAuthMetadata]);
 
   // Handle Android PWA Share Target & Shortcut query params (?shared_text=... or ?quick=new-mission)
   useEffect(() => {
@@ -216,7 +264,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const submitPin = useCallback(
-    async (pin: string) => {
+    async (pin: string, email?: string) => {
       const clean = pin.trim();
       if (!clean) {
         setPinError('Digite o PIN da equipe SpacePet.');
@@ -225,13 +273,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setVerifyingPin(true);
       setPinError(null);
       try {
-        const res = await verifyTeamPin(clean);
+        const res = await verifyTeamPin(clean, email);
         if (!res.ok) {
-          clearStoredTeamPin();
+          clearAllStoredAuth();
           setPinError(res.error || 'PIN incorreto. Confira com a Valéria ou equipe SpacePet.');
           return;
         }
         setStoredTeamPin(clean);
+        if (res.operatorProfile) {
+          setOperatorProfile(res.operatorProfile);
+        }
         await loadData(selectedDate || undefined);
       } catch {
         setPinError('Não foi possível validar o PIN agora. Verifique sua conexão.');
@@ -242,12 +293,39 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     [loadData, selectedDate]
   );
 
+  const submitGoogleAuth = useCallback(
+    async (payload: { credential?: string; accessToken?: string }) => {
+      setVerifyingPin(true);
+      setPinError(null);
+      try {
+        const res = await verifyGoogleAuth(payload);
+        if (!res.ok) {
+          setPinError(res.error || 'Falha ao validar login Google.');
+          return;
+        }
+        if (res.operatorProfile) {
+          setOperatorProfile(res.operatorProfile);
+        }
+        await loadData(selectedDate || undefined);
+        notifyToast(`Bem-vinda, ${res.operatorProfile?.name || 'Valéria'}! Sessão salva por 30 dias.`);
+      } catch {
+        setPinError('Não foi possível validar sua conta Google agora.');
+      } finally {
+        setVerifyingPin(false);
+      }
+    },
+    [loadData, notifyToast, selectedDate]
+  );
+
   const lockStation = useCallback(() => {
-    clearStoredTeamPin();
+    clearAllStoredAuth();
+    disableGoogleAutoSelect();
     setData(null);
+    setOperatorProfile(null);
     setPinError(null);
     setRequiresPin(true);
-  }, []);
+    void syncAuthMetadata();
+  }, [syncAuthMetadata]);
 
   const openNewMission = useCallback((prefill?: NewMissionPrefill) => {
     setNewMissionPrefill(prefill || null);
@@ -276,7 +354,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         requiresPin,
         pinError,
         verifyingPin,
+        pinConfigured,
+        googleClientId,
+        googleLockEnabled,
+        primaryGoogleEmail,
+        operatorProfile,
         submitPin,
+        submitGoogleAuth,
         lockStation,
         selectedDate: selectedDate || data?.todayIso || '',
         setSelectedDate,
