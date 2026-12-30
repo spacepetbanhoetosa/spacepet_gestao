@@ -236,8 +236,11 @@ function sanitizeAssistantConfig(raw: unknown): AssistantConfig {
       ? input.acousticProfile
       : DEFAULT_ASSISTANT_CONFIG.acousticProfile;
   const cloudVoiceId = resolveCloudVoiceId(input);
-  const cloudLangVariant =
-    cloudVoiceId === 'duarte_portugal_hd' || input.cloudLangVariant === 'pt-PT'
+  const cloudLangVariant = input.cloudVoiceId
+    ? cloudVoiceId === 'duarte_portugal_hd'
+      ? 'pt-PT'
+      : 'pt-BR'
+    : input.cloudLangVariant === 'pt-PT'
       ? 'pt-PT'
       : 'pt-BR';
   const rateNum = Number(input.rate);
@@ -2612,12 +2615,12 @@ app.get('/api/tts/stream', async (c) => {
   });
   const rateNum = Number(c.req.query('rate'));
   const pitchNum = Number(c.req.query('pitch'));
-  const rate = Number.isFinite(rateNum) ? Math.min(1.5, Math.max(0.85, rateNum)) : 1.04;
-  const pitch = Number.isFinite(pitchNum) ? Math.min(1.15, Math.max(0.85, pitchNum)) : 0.98;
+  const rate = Number.isFinite(rateNum) ? Math.min(1.5, Math.max(0.85, rateNum)) : 1.02;
+  const pitch = Number.isFinite(pitchNum) ? Math.min(1.15, Math.max(0.85, pitchNum)) : 1.0;
   const rateKey = rate.toFixed(2);
   const pitchKey = pitch.toFixed(2);
 
-  const cacheUrl = `https://spacepet-tts-cache.local/v2/stream?v=${encodeURIComponent(voiceId)}&r=${rateKey}&p=${pitchKey}&q=${encodeURIComponent(cleanText)}`;
+  const cacheUrl = `https://spacepet-tts-cache.local/v3/stream?v=${encodeURIComponent(voiceId)}&r=${rateKey}&p=${pitchKey}&q=${encodeURIComponent(cleanText)}`;
   const cacheKey = new Request(cacheUrl, { method: 'GET' });
   const edgeCache = (caches as unknown as { default?: Cache }).default;
 
