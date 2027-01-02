@@ -1,0 +1,9 @@
+{
+  "install": "npm install --no-fund --no-audit && npm run cf-typegen && npm run db:migrate:local && npm run db:seed:local",
+  "terminals": [
+    {
+      "name": "SpacePet Dev Server",
+      "command": "npm run dev -- --port 5173 --strictPort"
+    }
+  ]
+}
